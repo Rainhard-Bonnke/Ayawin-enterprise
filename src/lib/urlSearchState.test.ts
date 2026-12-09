@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { readUrlSearchParam, writeUrlSearchParam } from "./urlSearchState";
+import {
+  readUrlSearchParam,
+  readValidatedUrlSearchParam,
+  writeUrlSearchParam,
+} from "./urlSearchState";
 
 describe("URL-backed table state", () => {
   it("reads the supplied fallback when a parameter is absent", () => {
@@ -14,5 +18,11 @@ describe("URL-backed table state", () => {
 
   it("removes defaults from the URL", () => {
     expect(writeUrlSearchParam("?q=juice&page=3", "page", "1", "1")).toBe("?q=juice");
+  });
+
+  it("validates shared tab links against the registered tab values", () => {
+    const tabs = ["employees", "attendance", "payroll"] as const;
+    expect(readValidatedUrlSearchParam("?tab=payroll", "tab", tabs, "employees")).toBe("payroll");
+    expect(readValidatedUrlSearchParam("?tab=admin", "tab", tabs, "employees")).toBe("employees");
   });
 });

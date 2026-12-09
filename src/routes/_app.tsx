@@ -1,11 +1,25 @@
 import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Bell, Search, LogOut, ChevronRight, CircleHelp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
-import { canAccessPath, firstAllowedPath } from "@/lib/rbac";
+import {
+  canAccessPath,
+  canSeeModuleEntry,
+  registryEntryForUrl,
+  requiredPermissionsForPath,
+} from "@/lib/rbac";
 import { useRouterState } from "@tanstack/react-router";
-import { AppSidebar, navGroups } from "@/components/AppSidebar";
+import { AppSidebar } from "@/components/AppSidebar";
+import { moduleRegistry, registryEntries, systemNavigation } from "@/config/modules";
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
@@ -14,88 +28,26 @@ export const Route = createFileRoute("/_app")({
 });
 
 function workspaceForPath(path: string) {
-  if (path.startsWith("/my-work")) return "people";
-  if (
-    [
-      "/sales",
-      "/crm",
-      "/pos",
-      "/customers",
-      "/customer-credit-notes",
-      "/invoices",
-      "/delivery",
-      "/route-closures",
-    ].some((route) => path.startsWith(route))
-  )
-    return "sales";
-  if (
-    ["/procurement", "/purchase-requisitions", "/goods-received", "/suppliers"].some((route) =>
-      path.startsWith(route),
-    )
-  )
-    return "supply";
-  if (
-    [
-      "/inventory",
-      "/inventory-master",
-      "/inventory-valuation",
-      "/material-requisitions",
-      "/material-issues",
-      "/material-returns",
-      "/stock-analysis",
-      "/stock-adjustments",
-      "/stock-movements",
-      "/transfers",
-      "/quarantine",
-      "/reorder-alerts",
-      "/driver-stock",
-      "/inventory-lots",
-    ].some((route) => path.startsWith(route))
-  )
-    return "inventory";
-  if (
-    [
-      "/accounting",
-      "/accounts-receivable",
-      "/accounts-payable",
-      "/cash-bank",
-      "/budget-forecasting",
-      "/tax-management",
-      "/expenses-management",
-      "/financial-reporting",
-      "/bank-reconciliation",
-      "/supplier-credit-notes",
-      "/reports",
-      "/fixed-assets",
-      "/assets",
-      "/depreciation",
-    ].some((route) => path.startsWith(route))
-  )
-    return "finance";
-  if (["/hr", "/leave-attendance", "/payroll"].some((route) => path.startsWith(route)))
-    return "people";
-  if (
-    ["/master-data", "/users", "/audit-logs", "/settings"].some((route) => path.startsWith(route))
-  )
-    return "admin";
-  return "overview";
+  if (path.startsWith("/my-work")) return "hr";
+  return (
+    registryEntries
+      .filter((entry) => path === entry.route || path.startsWith(`${entry.route}/`))
+      .sort((left, right) => right.route.length - left.route.length)[0]?.moduleId ?? "overview"
+  );
 }
 
 function AppLayout() {
   const navigate = useNavigate();
   const { user, loading, logout } = useAuth();
-  const path = useRouterState({ select: (state) => state.location.pathname });
+  const [commandOpen, setCommandOpen] = useState(false);
+  const url = useRouterState({ select: (state) => state.location.href });
+  const path = url.split("?")[0];
   const isPos = path.startsWith("/pos");
-  const activeItem = navGroups
-    .flatMap((group) => group.items)
-    .find((item) => (item.url === "/" ? path === "/" : path.startsWith(item.url)));
-  const activeSubItem = navGroups
-    .flatMap((group) => group.items)
-    .flatMap((item) => item.subItems ?? [])
-    .find((item) => item.url !== "/" && path.startsWith(item.url));
+  const activeEntry = registryEntryForUrl(url);
+  const activeSystemEntry = systemNavigation.find((item) => item.route === path);
   const pageTitle = isPos
     ? "Point of Sale"
-    : (activeSubItem?.title ?? activeItem?.title ?? "Workspace");
+    : (activeEntry?.title ?? activeSystemEntry?.title ?? "Workspace");
   const userName = user?.full_name || user?.username || "User";
   const initials = userName
     .split(/\s+/)
@@ -109,11 +61,7 @@ function AppLayout() {
       navigate({ to: "/login", replace: true });
       return;
     }
-
-    if (!loading && user && !canAccessPath(user, path)) {
-      navigate({ to: firstAllowedPath(user), replace: true });
-    }
-  }, [loading, user, path, navigate]);
+  }, [loading, user, navigate]);
 
   useEffect(() => {
     document.body.dataset.erpWorkspace = workspaceForPath(path);
@@ -122,6 +70,17 @@ function AppLayout() {
     };
   }, [path]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -129,6 +88,21 @@ function AppLayout() {
           <div className="text-sm font-semibold text-foreground">Loading secure session...</div>
         </div>
       </div>
+    );
+  }
+
+  if (user && !canAccessPath(user, path)) {
+    const required = requiredPermissionsForPath(path);
+    return (
+      <main className="grid min-h-screen place-items-center bg-background p-6">
+        <section role="alert" className="max-w-lg space-y-3 rounded-xl border bg-card p-6">
+          <h1 className="text-lg font-semibold">You don’t have access to this workspace</h1>
+          <p className="text-sm text-muted-foreground">
+            Ask an administrator to grant one of these permissions:{" "}
+            {required.join(", ") || "No route permission is registered"}.
+          </p>
+        </section>
+      </main>
     );
   }
 
@@ -150,7 +124,11 @@ function AppLayout() {
               <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#a0183c]">
                 <span>Ayawin Stock Solution</span>
                 <ChevronRight className="h-3 w-3" />
-                <span className="truncate text-[#28598d]">{pageTitle}</span>
+                <span className="truncate text-[#28598d]">
+                  {activeEntry
+                    ? `${activeEntry.moduleTitle} › ${pageTitle}`
+                    : `Workspace › ${pageTitle}`}
+                </span>
               </div>
               <div className="mt-0.5 text-[11px] text-muted-foreground">Business workspace</div>
             </div>
@@ -160,6 +138,7 @@ function AppLayout() {
               variant="ghost"
               size="icon"
               aria-label="Search"
+              onClick={() => setCommandOpen(true)}
               className="hidden rounded-md border border-border/70 bg-background/70 hover:bg-muted sm:inline-flex"
             >
               <Search className="h-4 w-4" />
@@ -223,12 +202,69 @@ function AppLayout() {
         </header>
 
         <main
+          aria-label="Workspace"
           className="anchor-workspace flex-1 p-4 sm:p-6 lg:p-7"
           data-workspace={workspaceForPath(path)}
         >
           <Outlet />
         </main>
       </SidebarInset>
+      <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
+        <CommandInput placeholder="Search modules and workspaces…" />
+        <CommandList>
+          <CommandEmpty>No authorised workspace found.</CommandEmpty>
+          <CommandGroup heading="Workspace">
+            {systemNavigation
+              .filter((entry) => canAccessPath(user, entry.route))
+              .map((entry) => (
+                <CommandItem
+                  key={entry.id}
+                  value={entry.title}
+                  onSelect={() => {
+                    setCommandOpen(false);
+                    navigate({ to: entry.route as never });
+                  }}
+                >
+                  <entry.icon className="h-4 w-4" />
+                  {entry.title}
+                </CommandItem>
+              ))}
+          </CommandGroup>
+          {moduleRegistry.map((module) => (
+            <CommandGroup key={module.id} heading={module.title}>
+              {module.entries
+                .filter((entry) => canSeeModuleEntry(user, entry))
+                .map((entry) => (
+                  <CommandItem
+                    key={entry.id}
+                    value={`${module.title} ${entry.title}`}
+                    onSelect={() => {
+                      setCommandOpen(false);
+                      navigate({ to: entry.route as never });
+                    }}
+                  >
+                    <entry.icon className="h-4 w-4" />
+                    {entry.title}
+                  </CommandItem>
+                ))}
+              {module.crossLinks
+                ?.filter((link) => canAccessPath(user, link.route))
+                .map((link) => (
+                  <CommandItem
+                    key={link.id}
+                    value={`${module.title} ${link.title}`}
+                    onSelect={() => {
+                      setCommandOpen(false);
+                      navigate({ to: link.route as never });
+                    }}
+                  >
+                    {link.title} (link)
+                  </CommandItem>
+                ))}
+            </CommandGroup>
+          ))}
+        </CommandList>
+      </CommandDialog>
     </SidebarProvider>
   );
 }

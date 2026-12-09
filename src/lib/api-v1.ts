@@ -2326,6 +2326,7 @@ export const v1Api = {
         { method: "POST", body: "{}" },
         token,
       ),
+    approvalRequests: (token: string, signal?: AbortSignal) => apiV1Fetch<Record<string, unknown>[]>("/platform/approvals/requests", { signal }, token),
   },
   integrations: {
     providerSettings: (

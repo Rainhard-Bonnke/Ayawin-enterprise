@@ -111,6 +111,7 @@ export const queryKeys = {
     employeeOnboarding: (employeeId: string) => ["hr", "employee-onboarding", employeeId] as const,
     employeeDocuments: (employeeId: string) => ["hr", "employee-documents", employeeId] as const,
     leaveApplications: () => ["hr", "leave-applications"] as const,
+    phaseGControls: () => ["hr", "phase-g-controls"] as const,
     payrollRuns: () => ["hr", "payroll-runs"] as const,
   },
   audit: {
@@ -121,6 +122,7 @@ export const queryKeys = {
     goodsReceipts: () => ["procurement", "goods-receipts"] as const,
     purchaseRequisitions: () => ["procurement", "purchase-requisitions"] as const,
     supplierCredits: () => ["procurement", "supplier-credits"] as const,
+    paymentTerms: () => ["procurement", "payment-terms"] as const,
   },
   suppliers: {
     list: () => ["suppliers", "list"] as const,
@@ -138,10 +140,12 @@ export const queryKeys = {
     opportunities: () => ["crm", "opportunities"] as const,
     quotes: (filters: Record<string, unknown> = {}) => ["crm", "quotes", filters] as const,
     activities: () => ["crm", "activities"] as const,
+    salesRepresentatives: () => ["crm", "sales-representatives"] as const,
   },
   sales: {
     orderFormSetup: (userId?: string | number) => ["sales", "order-form-setup", userId] as const,
     orderLists: () => ["sales", "orders"] as const,
+    promotions: () => ["sales", "promotions"] as const,
     posTaxPreview: (
       lines: Array<{ item_id: string; quantity: number; unit_price: number }>,
       date?: string,
