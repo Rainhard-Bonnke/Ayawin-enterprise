@@ -218,8 +218,8 @@
     --workspace-accent: #bd385e;
     --workspace-highlight: #f28572;
   }
-  .anchor-workspace[data-workspace="supply"],
-  body[data-erp-workspace="supply"] {
+  .anchor-workspace[data-workspace="procurement"],
+  body[data-erp-workspace="procurement"] {
     --workspace-accent: #a36b15;
     --workspace-highlight: #e4b748;
   }
@@ -233,13 +233,13 @@
     --workspace-accent: #5b63bd;
     --workspace-highlight: #a17add;
   }
-  .anchor-workspace[data-workspace="people"],
-  body[data-erp-workspace="people"] {
+  .anchor-workspace[data-workspace="hr"],
+  body[data-erp-workspace="hr"] {
     --workspace-accent: #27814d;
     --workspace-highlight: #70bd71;
   }
-  .anchor-workspace[data-workspace="admin"],
-  body[data-erp-workspace="admin"] {
+  .anchor-workspace[data-workspace="platform"],
+  body[data-erp-workspace="platform"] {
     --workspace-accent: #28598d;
     --workspace-highlight: #00a9c9;
   }
@@ -1076,7 +1076,7 @@
 .anchor-workspace [data-slot="tabs-trigger"] {
   min-height: 2.1rem;
   border-radius: 0.65rem;
-  color: #65758a;
+  color: #5f7085;
   transition:
     color 160ms ease,
     background-color 160ms ease,
@@ -1209,4 +1209,8 @@ body[data-erp-workspace] [data-slot="tabs-trigger"][data-state="active"] {
   .printable * {
     color: #111827 !important;
   }
+}
+
+[data-sonner-toaster][data-sonner-theme="light"] [data-sonner-toast][data-type="success"] {
+  --success-text: #006d26;
 }

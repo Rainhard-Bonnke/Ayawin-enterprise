@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { withRegistryPermissions } from "./registry-permissions";
 
 const user = {
   id: "uat-finance-manager",
   email: "finance.manager@example.test",
   username: "finance.manager",
   role_name: "Finance Manager",
-  permissions: ["foundation.view", "finance.view"],
+  permissions: withRegistryPermissions("Finance Manager", ["foundation.view", "finance.view"]),
 };
 const token = `test.${Buffer.from(JSON.stringify({ ...user, sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.signature`;
 

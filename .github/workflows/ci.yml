@@ -39,9 +39,12 @@ jobs:
       ADMIN_EMAIL: admin@example.test
       ADMIN_PASSWORD: ci-test-admin-password
       VERIFY_CLEAN_MIGRATIONS: "true"
+      MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'INITIAL_COMMIT' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -54,6 +57,10 @@ jobs:
 
       - name: Install backend dependencies
         run: npm ci
+        working-directory: backend
+
+      - name: Guard migration immutability and SQL safety
+        run: node scripts/check-migrations.cjs
         working-directory: backend
 
       - name: Install frontend dependencies

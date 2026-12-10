@@ -186,9 +186,14 @@ export function AppSidebar() {
   }, [activeModuleId]);
 
   const approvalsQuery = useList(
-    queryKeys.approvals.inbox(),
-    ({ signal }) => v1Api.platform.approvalRequests(token!, signal),
-    { enabled: Boolean(token && hasPermission(user, "foundation.view")), refetchInterval: 60_000 },
+    queryKeys.approvals.inbox("my_pending"),
+    ({ signal }) => v1Api.platform.approvalInbox(token!, "my_pending", signal),
+    {
+      enabled: Boolean(
+        token && (hasPermission(user, "approvals.view") || hasPermission(user, "foundation.view")),
+      ),
+      refetchInterval: 60_000,
+    },
   );
   const alertsQuery = useList(
     queryKeys.inventory.reorderAlerts(),

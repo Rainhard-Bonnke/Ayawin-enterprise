@@ -1,5 +1,5 @@
 const express = require("express");
-const { authenticateErp, requirePermission, getClientIp } = require("../../middleware/erpAuth");
+const { authenticateErp, requirePermission, requireAnyPermission, getClientIp } = require("../../middleware/erpAuth");
 const pool = require("../../db");
 const vatReturns = require("../../services/vatReturnService");
 const { buildTaxManagementSummary } = require("../../services/taxManagementService");
@@ -164,7 +164,7 @@ router.post("/returns/:id/reopen", requirePermission("tax.approve"), async (req,
   }
 });
 
-router.get("/withholding/categories", requirePermission("tax.view"), async (req, res) => {
+router.get("/withholding/categories", requireAnyPermission("tax.view", "finance.ap.view"), async (req, res) => {
   const result = await pool.query(
     `SELECT category.id, category.code, category.name, category.residency, category.rate,
             category.taxable_basis, category.effective_from, category.effective_to,

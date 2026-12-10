@@ -30,7 +30,9 @@ export const queryKeys = {
     depreciation: (asOfDate = "") => ["assets", "depreciation", asOfDate] as const,
   },
   approvals: {
-    inbox: () => ["approvals", "inbox"] as const,
+    inbox: (view = "all") => ["approvals", "inbox", view] as const,
+    workflows: () => ["approvals", "workflows"] as const,
+    delegations: () => ["approvals", "delegations"] as const,
     history: (documentType: string, documentId: string) =>
       ["approvals", "history", documentType, documentId] as const,
   },

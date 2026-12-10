@@ -158,7 +158,7 @@ function StockAnalysisPage() {
         <CardContent className="space-y-4 p-5">
           <div className="flex flex-wrap items-center gap-2">
             <Select value={String(days)} onValueChange={(value) => setDays(Number(value))}>
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-40" aria-label="Choose stock analysis period">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -169,7 +169,7 @@ function StockAnalysisPage() {
               </SelectContent>
             </Select>
             <Select value={warehouseId} onValueChange={setWarehouseId}>
-              <SelectTrigger className="w-64">
+              <SelectTrigger className="w-64" aria-label="Filter stock analysis by warehouse">
                 <WarehouseIcon className="mr-2 h-4 w-4" />
                 <SelectValue placeholder="All warehouses" />
               </SelectTrigger>
@@ -183,7 +183,7 @@ function StockAnalysisPage() {
               </SelectContent>
             </Select>
             <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="w-52">
+              <SelectTrigger className="w-52" aria-label="Filter stock analysis by product group">
                 <SelectValue placeholder="All product groups" />
               </SelectTrigger>
               <SelectContent>

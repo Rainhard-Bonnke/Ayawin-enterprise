@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpRight, BriefcaseBusiness, Building2, TrendingDown } from "lucide-react";
+import { ArrowUpRight, BriefcaseBusiness, Building2, Download, TrendingDown } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,10 @@ import { KES } from "@/lib/format";
 import { fetchFixedAssets } from "@/lib/api-v1";
 import { queryKeys } from "@/lib/queryKeys";
 import { useList } from "@/lib/queryHooks";
+import { useUrlSearchParam } from "@/lib/urlSearchState";
+import { exportWorkbook } from "@/lib/excel";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 function monthlyDepreciation(asset: {
   acquisition_cost: number | string;
@@ -36,6 +40,9 @@ export const Route = createFileRoute("/_app/fixed-assets")({
 
 function FixedAssetsOverviewPage() {
   const { token } = useAuth();
+  const [query, setQuery] = useUrlSearchParam("q", "");
+  const [status, setStatus] = useUrlSearchParam("status", "active");
+  const [category, setCategory] = useUrlSearchParam("category", "all");
   const assetsQuery = useList(
     queryKeys.assets.list(),
     ({ signal }) => fetchFixedAssets(token!, signal),
@@ -43,13 +50,22 @@ function FixedAssetsOverviewPage() {
   );
 
   const assets = assetsQuery.data ?? [];
-  const activeAssets = assets.filter((asset) => asset.status === "active");
+  const categories = [...new Set(assets.map((asset) => asset.category || "General"))].sort();
+  const filteredAssets = assets.filter((asset) => {
+    const matchesStatus = status === "all" || asset.status === status;
+    const matchesCategory = category === "all" || (asset.category || "General") === category;
+    const matchesQuery = `${asset.asset_code} ${asset.name} ${asset.category} ${asset.location}`
+      .toLowerCase()
+      .includes(query.toLowerCase());
+    return matchesStatus && matchesCategory && matchesQuery;
+  });
+  const activeAssets = filteredAssets.filter((asset) => asset.status === "active");
   const registeredValue = activeAssets.reduce(
     (sum, asset) => sum + Number(asset.acquisition_cost || 0),
     0,
   );
   const monthlyDep = activeAssets.reduce((sum, asset) => sum + monthlyDepreciation(asset), 0);
-  const disposedCount = assets.filter((asset) => asset.status !== "active").length;
+  const disposedCount = filteredAssets.filter((asset) => asset.status !== "active").length;
 
   const categorySummary = Object.entries(
     activeAssets.reduce<Record<string, { count: number; value: number }>>((acc, asset) => {
@@ -67,14 +83,29 @@ function FixedAssetsOverviewPage() {
         title="Fixed Assets"
         description="Track asset values, depreciation exposure, and policy readiness across the active register."
         actions={
-          <Button asChild variant="outline">
-            <Link to="/assets">
-              Open asset register
-              <ArrowUpRight className="ml-2 h-4 w-4" />
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={!filteredAssets.length} onClick={() => void exportWorkbook("fixed-assets.xlsx", [{
+              name: "Fixed Assets",
+              rows: filteredAssets.map((asset) => ({ code: asset.asset_code, name: asset.name, category: asset.category, status: asset.status, acquisition_cost: Number(asset.acquisition_cost || 0), location: asset.location })),
+            }])}><Download className="mr-2 h-4 w-4" />Export filtered</Button>
+            <Button asChild variant="outline"><Link to="/assets">Open asset register<ArrowUpRight className="ml-2 h-4 w-4" /></Link></Button>
+          </div>
         }
       />
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Input aria-label="Search fixed assets" placeholder="Search code, name, category, location" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger aria-label="Filter fixed assets by status"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="all">All statuses</SelectItem><SelectItem value="disposed">Disposed</SelectItem></SelectContent>
+        </Select>
+        <Select value={category} onValueChange={setCategory}>
+          <SelectTrigger aria-label="Filter fixed assets by category"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+      {assetsQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading fixed assets…</p>}
+      {assetsQuery.isError && <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm">Unable to load the fixed asset register. {assetsQuery.error.message}</div>}
 
       <div className="grid gap-4 md:grid-cols-4">
         <Card>

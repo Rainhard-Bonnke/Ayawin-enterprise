@@ -1,20 +1,28 @@
-const branchDimensionRegistry = new Map();
+const pool = require("../db");
 
-function createBranchDimension({ companyId, branchId, branchName, currency = "KES", allowedAccounts = [] }) {
+async function createBranchDimension({ companyId, branchId, branchName, currency = "KES", allowedAccounts = [] }, db = pool) {
   if (!companyId || !branchId || !branchName) {
     throw new Error("companyId, branchId, and branchName are required");
   }
-  const record = {
-    id: `${String(companyId)}:${String(branchId)}`,
-    companyId: String(companyId),
-    branchId: String(branchId),
-    branchName: String(branchName),
-    currency: String(currency).toUpperCase(),
-    allowedAccounts: Array.isArray(allowedAccounts) ? allowedAccounts.map((account) => String(account)) : [],
-    createdAt: new Date().toISOString(),
-  };
-  branchDimensionRegistry.set(record.id, record);
-  return record;
+  const result = await db.query(
+    `INSERT INTO erp_branch_dimensions(company_id, branch_id, branch_name, currency, allowed_accounts)
+     VALUES ($1,$2,$3,$4,$5::jsonb)
+     ON CONFLICT (company_id, branch_id) DO UPDATE SET branch_name=EXCLUDED.branch_name, currency=EXCLUDED.currency, allowed_accounts=EXCLUDED.allowed_accounts
+     RETURNING *`,
+    [companyId, branchId, String(branchName).trim(), String(currency).toUpperCase(), JSON.stringify(Array.isArray(allowedAccounts) ? allowedAccounts.map(String) : [])],
+  );
+  return mapBranchDimension(result.rows[0]);
+}
+
+function mapBranchDimension(row) {
+  return { id: `${row.company_id}:${row.branch_id}`, companyId: row.company_id, branchId: row.branch_id,
+    branchName: row.branch_name, currency: row.currency, allowedAccounts: row.allowed_accounts, createdAt: row.created_at };
+}
+
+async function listBranchDimensions(companyId, db = pool) {
+  if (!companyId) throw new Error("companyId is required to list branch dimensions");
+  const result = await db.query("SELECT * FROM erp_branch_dimensions WHERE company_id=$1 ORDER BY branch_name", [companyId]);
+  return result.rows.map(mapBranchDimension);
 }
 
 function summarizeBranchBalances(entries = []) {
@@ -72,8 +80,8 @@ function createBranchJournalEntry({ companyId, branchId, accountCode, debit = 0,
 }
 
 module.exports = {
-  branchDimensionRegistry,
   createBranchDimension,
+  listBranchDimensions,
   summarizeBranchBalances,
   consolidateBranchBalances,
   createBranchJournalEntry,

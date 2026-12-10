@@ -1,12 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PlannedModulePage } from "@/components/PlannedModulePage";
+import { SalesTargetsPage } from "@/features/sales/targets/SalesTargetsPage";
 
 export const Route = createFileRoute("/_app/sales-targets")({
-  component: () => (
-    <PlannedModulePage
-      route="/sales-targets"
-      description="Create targets, track achievement, and manage commission plans."
-    />
-  ),
+  component: SalesTargetsPage,
   head: () => ({ meta: [{ title: "Sales Targets & Commission - Ayawin Stock Solution" }] }),
 });

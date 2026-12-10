@@ -1,4 +1,4 @@
-const express = require("express");
+﻿const express = require("express");
 const pool = require("../../db");
 const { authenticateErp, requirePermission } = require("../../middleware/erpAuth");
 const inventory = require("../../services/inventoryService");
@@ -13,7 +13,7 @@ const { logAudit } = require("../../services/auditService");
 const router = express.Router();
 router.use(authenticateErp);
 
-router.get("/stock", requirePermission("procurement.view"), async (req, res) => {
+router.get("/stock", requirePermission("inventory.view"), async (req, res) => {
   const rows = await inventory.getStockOnHand(req.user.company_id, {
     warehouseId: req.query.warehouse_id,
     itemId: req.query.item_id,
@@ -23,7 +23,7 @@ router.get("/stock", requirePermission("procurement.view"), async (req, res) => 
   return res.json(rows);
 });
 
-router.get("/valuation-reconciliation", requirePermission("procurement.view"), async (req, res) => {
+router.get("/valuation-reconciliation", requirePermission("inventory.view"), async (req, res) => {
   const asOf = String(req.query.as_of || new Date().toISOString().slice(0, 10));
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || Number.isNaN(Date.parse(`${asOf}T00:00:00Z`))
       || new Date(`${asOf}T00:00:00Z`).toISOString().slice(0, 10) !== asOf) {
@@ -36,7 +36,7 @@ router.get("/valuation-reconciliation", requirePermission("procurement.view"), a
   }
 });
 
-router.get("/lots", requirePermission("procurement.view"), async (req, res) => {
+router.get("/lots", requirePermission("inventory.view"), async (req, res) => {
   const rows = await inventory.getLotBalances(req.user.company_id, {
     warehouseId: req.query.warehouse_id,
     itemId: req.query.item_id,
@@ -45,13 +45,13 @@ router.get("/lots", requirePermission("procurement.view"), async (req, res) => {
   return res.json(rows);
 });
 
-router.get("/quarantine", requirePermission("procurement.view"), async (req, res) => {
+router.get("/quarantine", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await inventoryDispositions.listQuarantined(req.user.company_id));
 });
-router.get("/quarantine/setup", requirePermission("procurement.view"), async (req, res) => {
+router.get("/quarantine/setup", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await inventoryDispositions.getDispositionSetup(req.user.company_id));
 });
-router.get("/quarantine/dispositions", requirePermission("procurement.view"), async (req, res) => {
+router.get("/quarantine/dispositions", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await inventoryDispositions.listDispositions(req.user.company_id));
 });
 router.post("/quarantine/dispositions", requirePermission("procurement.create"), async (req, res) => {
@@ -73,7 +73,7 @@ router.post("/quarantine/dispositions/:id/post", requirePermission("procurement.
   } catch (error) { return res.status(400).json({ error: error.message || "Unable to post quarantine disposition" }); }
 });
 
-router.get("/lots/:lotId/events", requirePermission("procurement.view"), async (req, res) => {
+router.get("/lots/:lotId/events", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await inventoryLots.listEvents(req.user.company_id, req.params.lotId));
 });
 router.post("/lots/:lotId/quarantine", requirePermission("procurement.create"), async (req, res) => {
@@ -152,12 +152,12 @@ router.post("/lots/opening-reconciliation", requirePermission("procurement.appro
   } finally { client.release(); }
 });
 
-router.get("/reorder-alerts", requirePermission("procurement.view"), async (req, res) => {
+router.get("/reorder-alerts", requirePermission("inventory.view"), async (req, res) => {
   const rows = await inventory.getReorderAlerts(req.user.company_id, req.query.limit || 50);
   return res.json(rows);
 });
 
-router.get("/reorder-suggestions", requirePermission("procurement.view"), async (req, res) => {
+router.get("/reorder-suggestions", requirePermission("inventory.view"), async (req, res) => {
   try {
     return res.json(await inventory.getReorderSuggestions(req.user.company_id, req.query.limit || 200));
   } catch (error) {
@@ -165,7 +165,7 @@ router.get("/reorder-suggestions", requirePermission("procurement.view"), async 
   }
 });
 
-router.get("/analysis", requirePermission("procurement.view"), async (req, res) => {
+router.get("/analysis", requirePermission("inventory.view"), async (req, res) => {
   const days = Math.min(Math.max(Number(req.query.days) || 30, 7), 365);
   const warehouseId = String(req.query.warehouse_id || "");
   if (warehouseId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(warehouseId)) {
@@ -200,10 +200,10 @@ router.get("/analysis", requirePermission("procurement.view"), async (req, res) 
   return res.json({ days, rows: result.rows });
 });
 
-router.get("/adjustment-journals", requirePermission("procurement.view"), async (req, res) => {
+router.get("/adjustment-journals", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await stockAdjustments.list(req.user.company_id));
 });
-router.get("/adjustment-journals/:id", requirePermission("procurement.view"), async (req, res) => {
+router.get("/adjustment-journals/:id", requirePermission("inventory.view"), async (req, res) => {
   const result = await stockAdjustments.get(req.user.company_id, req.params.id);
   return result ? res.json(result) : res.status(404).json({ error: "Stock adjustment not found" });
 });
@@ -224,14 +224,14 @@ router.post("/adjustment-journals/:id/cancel", requirePermission("procurement.cr
   catch (error) { return res.status(400).json({ error: error.message }); }
 });
 
-router.get("/material-requisitions", requirePermission("procurement.view"), async (req, res) => {
+router.get("/material-requisitions", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await materialControls.listRequisitions(req.user.company_id, String(req.query.status || "")));
 });
-router.get("/material-requisitions/:id", requirePermission("procurement.view"), async (req, res) => {
+router.get("/material-requisitions/:id", requirePermission("inventory.view"), async (req, res) => {
   const result = await materialControls.getRequisition(req.user.company_id, req.params.id);
   return result ? res.json(result) : res.status(404).json({ error: "Material requisition not found" });
 });
-router.post("/material-requisitions", requirePermission("procurement.create"), async (req, res) => {
+router.post("/material-requisitions", requirePermission("inventory.material_requisition.create"), async (req, res) => {
   try {
     const result = await materialControls.createRequisition({
       companyId: req.user.company_id, user: req.user, warehouseId: req.body?.warehouse_id,
@@ -241,37 +241,37 @@ router.post("/material-requisitions", requirePermission("procurement.create"), a
     return res.status(201).json(result);
   } catch (error) { return res.status(400).json({ error: error.message }); }
 });
-router.post("/material-requisitions/:id/submit", requirePermission("procurement.create"), async (req, res) => {
+router.post("/material-requisitions/:id/submit", requirePermission("inventory.material_requisition.create"), async (req, res) => {
   try { return res.json(await materialControls.submitRequisition({ companyId: req.user.company_id, id: req.params.id, user: req.user })); }
   catch (error) { return res.status(400).json({ error: error.message }); }
 });
-router.post("/material-requisitions/:id/review", requirePermission("procurement.approve"), async (req, res) => {
+router.post("/material-requisitions/:id/review", requirePermission("inventory.material_requisition.approve"), async (req, res) => {
   try {
     return res.json(await materialControls.reviewRequisition({ companyId: req.user.company_id, id: req.params.id, user: req.user, decision: req.body?.decision, note: req.body?.note }));
   } catch (error) { return res.status(400).json({ error: error.message }); }
 });
-router.post("/material-requisitions/:id/issues", requirePermission("procurement.create"), async (req, res) => {
+router.post("/material-requisitions/:id/issues", requirePermission("inventory.material_requisition.create"), async (req, res) => {
   try {
     return res.status(201).json(await materialControls.issueRequisition({ companyId: req.user.company_id, id: req.params.id, user: req.user, recipient: req.body?.recipient, lines: req.body?.lines, notes: req.body?.notes }));
   } catch (error) { return res.status(400).json({ error: error.message }); }
 });
-router.get("/material-issues", requirePermission("procurement.view"), async (req, res) => {
+router.get("/material-issues", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await materialControls.listIssues(req.user.company_id));
 });
-router.get("/material-issues/:id", requirePermission("procurement.view"), async (req, res) => {
+router.get("/material-issues/:id", requirePermission("inventory.view"), async (req, res) => {
   const result = await materialControls.getIssue(req.user.company_id, req.params.id);
   return result ? res.json(result) : res.status(404).json({ error: "Material issue not found" });
 });
-router.get("/material-returns", requirePermission("procurement.view"), async (req, res) => {
+router.get("/material-returns", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await materialControls.listReturns(req.user.company_id));
 });
-router.post("/material-issues/:id/returns", requirePermission("procurement.create"), async (req, res) => {
+router.post("/material-issues/:id/returns", requirePermission("inventory.material_return.create"), async (req, res) => {
   try {
     return res.status(201).json(await materialControls.createMaterialReturn({ companyId: req.user.company_id, issueId: req.params.id, user: req.user, reason: req.body?.reason, lines: req.body?.lines }));
   } catch (error) { return res.status(400).json({ error: error.message }); }
 });
 
-router.get("/movements", requirePermission("procurement.view"), async (req, res) => {
+router.get("/movements", requirePermission("inventory.view"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 50, 200);
   const result = await pool.query(
     `SELECT sl.*, i.item_code, i.name AS item_name, w.code AS warehouse_code
@@ -480,16 +480,16 @@ router.post("/stock-in", requirePermission("procurement.create"), (_req, res) =>
 
 router.post("/adjustments", requirePermission("procurement.create"), (_req, res) => res.status(410).json({ error: "Direct stock adjustments are retired. Create and approve an adjustment journal instead." }));
 
-router.get("/transfers", requirePermission("procurement.view"), async (req, res) => {
+router.get("/transfers", requirePermission("inventory.view"), async (req, res) => {
   return res.json(await inventoryTransfers.listTransfers(req.user.company_id, req.query.limit));
 });
 
-router.get("/transfers/:transferId", requirePermission("procurement.view"), async (req, res) => {
+router.get("/transfers/:transferId", requirePermission("inventory.view"), async (req, res) => {
   const transfer = await inventoryTransfers.getTransfer(req.user.company_id, req.params.transferId);
   return transfer ? res.json(transfer) : res.status(404).json({ error: "Transfer not found" });
 });
 
-router.post("/transfers", requirePermission("procurement.create"), async (req, res) => {
+router.post("/transfers", requirePermission("inventory.adjust"), async (req, res) => {
   const { from_warehouse_id, to_warehouse_id, lines, notes } = req.body || {};
   if (!from_warehouse_id || !to_warehouse_id) {
     return res.status(400).json({ error: "from_warehouse_id and to_warehouse_id are required" });
@@ -503,7 +503,7 @@ router.post("/transfers", requirePermission("procurement.create"), async (req, r
   } catch (error) { return res.status(400).json({ error: error.message || "Unable to dispatch transfer" }); }
 });
 
-router.post("/transfers/:transferId/receive", requirePermission("procurement.approve"), async (req, res) => {
+router.post("/transfers/:transferId/receive", requirePermission("inventory.approve"), async (req, res) => {
   try {
     const result = await inventoryTransfers.receiveTransfer({
       companyId: req.user.company_id, transferId: req.params.transferId,

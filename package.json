@@ -12,7 +12,7 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "test:frontend": "vitest run --config vitest.config.ts",
-    "test:no-legacy-frontend": "node --test scripts/no-legacy-frontend.test.cjs",
+    "test:no-legacy-frontend": "node --test scripts/no-legacy-frontend.test.cjs scripts/no-effect-network-fetch.test.cjs",
     "test:e2e:frontend": "playwright test",
     "docs:module-matrix": "node scripts/generate-module-matrix.cjs",
     "lint": "eslint . --rule \"prettier/prettier: off\"",
@@ -79,6 +79,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@eslint/js": "^9.32.0",
     "@playwright/test": "^1.65.0",
     "@testing-library/jest-dom": "^7.0.1",

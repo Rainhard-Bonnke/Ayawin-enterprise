@@ -47,6 +47,7 @@ export type BackendSupplier = {
   phone?: string | null;
   location?: string | null;
   payment_terms?: string | null;
+  payment_terms_id?: string | null;
   credit_limit: number;
   balance: number;
   tax_residency?: "resident" | "non_resident" | null;

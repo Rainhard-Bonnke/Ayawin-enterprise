@@ -1,13 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PlannedModulePage } from "@/components/PlannedModulePage";
+import { CrmPage } from "@/features/crm/page";
 
 export const Route = createFileRoute("/_app/sales/crm/leads")({
-  component: () => (
-    <PlannedModulePage
-      route="/sales/crm/leads"
-      description="Capture leads, qualify opportunities, and manage customer follow-up."
-      parentRoute="/sales/crm"
-    />
-  ),
+  component: CrmPage,
   head: () => ({ meta: [{ title: "CRM & Quotations - Ayawin Stock Solution" }] }),
 });

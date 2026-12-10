@@ -1,5 +1,7 @@
 # Changelog
 
+- Phase 2.1 approval-engine work in progress: workflows load from PostgreSQL; request actions enforce maker-checker and duplicate protection under row locks; parallel approvals, timed delegation, per-step escalation, position-based eligibility, and the Approvals Inbox are available. Sales discount and credit-override approvals use the engine and are integration-tested. Other approval flows, document posting gates, and document timelines remain outstanding.
+
 - Added a production Playwright journey for Settings that verifies warehouse search, URL-backed tabs, browser Back restoration, and the Tax Management cross-link; saved browser evidence at `docs/evidence/settings-tax-management-link.png`.
 
 - Extracted Settings warehouse and notification-template panels into tested components and replaced the unsupported static tax-rate table with a link to Tax Management; the Settings route is now 396 lines.
@@ -72,7 +74,9 @@
 - Moved HR employee account linking to a TanStack Query mutation that refreshes the employee register after success.
 - Reconciled the known applied migration 130 checksum and added a forward-only repair for the missing finance budget permission. Applied migrations 131–133 and verified the API readiness and frontend authentication proxy.
 - Added a registry-backed module tree for sidebar navigation, route authorization, dashboard cards, breadcrumbs, and the command palette. Added finance access for Multi-currency and canonical cross-linking for Receivables.
-- Moved CRM to its canonical deep link at `/sales/crm/leads`; nested Sales workspace routes now render through the Sales route outlet and the CRM browser journey covers direct URL entry.
+- Expanded the registry to the supplied Round 4 module tree with canonical cross-links and guarded placeholders for registered workspaces without a dedicated screen. Registered Stock Analysis and added its Inventory Reports link.
+- Moved CRM leads to `/sales/crm/leads` under the `/sales/crm` workspace; nested Sales routes render through the route outlet and direct URL entry remains supported.
+- Kept HR attendance and leave as validated, URL-backed tabs, and redirected the legacy `/leave-attendance` route to `/hr?tab=leave`.
 - Converted CRM lead, activity, opportunity, quotation, and quotation-to-order forms to RHF/Zod with Kenyan phone, exact KES, quantity scale, discount range, date, and required-selection validation.
 - Converted expense claim and reimbursement forms to RHF/Zod with exact KES and date validation; the reimbursement journey verifies the idempotency header on both claim and payment POSTs.
 - Converted bank statement reconciliation import to RHF/Zod, validated real calendar dates and statement arithmetic, and verified an idempotent CSV import browser journey.

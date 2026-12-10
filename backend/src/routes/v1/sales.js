@@ -180,8 +180,12 @@ router.post("/orders", requirePermission("sales.order.create"), async (req, res)
 
 router.post("/orders/:id/discount-approve", requirePermission("sales.discount_approve"), async (req, res) => {
   try {
-    return res.json(await sales.approveSalesOrderDiscount({ companyId: req.user.company_id,
-      userId: req.user.id, orderId: req.params.id, reason: req.body?.reason }));
+    return res.json(await sales.approveSalesOrderDiscount({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      orderId: req.params.id,
+      reason: req.body?.reason,
+    }));
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -189,8 +193,12 @@ router.post("/orders/:id/discount-approve", requirePermission("sales.discount_ap
 
 router.post("/orders/:id/credit-override", requirePermission("sales.credit_override"), async (req, res) => {
   try {
-    return res.json(await sales.approveSalesOrderCreditOverride({ companyId: req.user.company_id,
-      userId: req.user.id, orderId: req.params.id, reason: req.body?.reason }));
+    return res.json(await sales.approveSalesOrderCreditOverride({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      orderId: req.params.id,
+      reason: req.body?.reason,
+    }));
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
@@ -982,6 +990,40 @@ router.get("/analytics/summary", requirePermission("sales.view"), async (req, re
     invoices_by_status: invoices.rows,
     pipeline_forecast: pipeline.rows[0]?.forecast || 0,
   });
+});
+
+router.get("/promotions", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query("SELECT * FROM erp_sales_promotions WHERE company_id=$1 ORDER BY created_at DESC", [req.user.company_id]);
+  return res.json(result.rows);
+});
+
+router.post("/promotions", requirePermission("sales.discount_approve"), async (req, res) => {
+  const body = req.body || {};
+  const result = await pool.query(
+    `INSERT INTO erp_sales_promotions
+      (company_id, code, name, type, value, customer_group, branch_id, effective_from, effective_to, usage_limit, status, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) RETURNING *`,
+    [req.user.company_id, body.code, body.name, body.type, Number(body.value || 0), body.customer_group || null,
+     body.branch_id || null, body.effective_from, body.effective_to || null, body.usage_limit || null,
+     body.status || "draft", JSON.stringify(body.metadata || {})],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/receivables/promises", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query("SELECT * FROM erp_receivable_promises WHERE company_id=$1 ORDER BY promise_date DESC", [req.user.company_id]);
+  return res.json(result.rows);
+});
+
+router.post("/receivables/promises", requirePermission("sales.create"), async (req, res) => {
+  const body = req.body || {};
+  const result = await pool.query(
+    `INSERT INTO erp_receivable_promises
+      (company_id, customer_id, promise_date, amount, collector_id, notes, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [req.user.company_id, body.customer_id, body.promise_date, Number(body.amount || 0), body.collector_id || req.user.id, body.notes || null, body.status || "open"],
+  );
+  return res.status(201).json(result.rows[0]);
 });
 
 module.exports = router;

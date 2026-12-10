@@ -1,4 +1,6 @@
 const PDFDocument = require("pdfkit");
+const crypto = require("crypto");
+const pool = require("../db");
 
 function buildQrPayload({ type, id, verificationUrl }) {
   return verificationUrl || `${type}:${id}`;
@@ -102,7 +104,40 @@ function renderDocumentPdf({
   });
 }
 
+async function persistFinalDocument({ companyId, documentType, documentId, documentNumber, pdfBuffer, createdBy, status = "final", db = pool }) {
+  if (!companyId || !documentType || !documentId || !documentNumber || !Buffer.isBuffer(pdfBuffer)) {
+    throw new Error("companyId, documentType, documentId, documentNumber, and PDF buffer are required");
+  }
+  const sha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
+  const storageKey = `documents/${companyId}/${documentType}/${documentNumber}/${Date.now()}-${sha256.slice(0, 12)}.pdf`;
+  const result = await db.query(
+    `INSERT INTO erp_documents
+      (company_id, document_type, document_id, document_number, sha256, storage_key, version, status, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8)
+     ON CONFLICT (company_id, document_type, document_number, version)
+     DO UPDATE SET sha256=erp_documents.sha256
+     RETURNING *`,
+    [companyId, documentType, documentId, documentNumber, sha256, storageKey, status, createdBy || null],
+  );
+  return { ...result.rows[0], sha256, storageKey, buffer: pdfBuffer };
+}
+
+async function listDocumentRecords({ companyId, documentType = null, documentId = null }, db = pool) {
+  if (!companyId) throw new Error("companyId is required");
+  const result = await db.query(
+    `SELECT * FROM erp_documents
+     WHERE company_id=$1
+       AND ($2::text IS NULL OR document_type=$2)
+       AND ($3::text IS NULL OR document_id=$3)
+     ORDER BY created_at DESC`,
+    [companyId, documentType, documentId],
+  );
+  return result.rows;
+}
+
 module.exports = {
   renderDocumentPdf,
   buildQrPayload,
+  persistFinalDocument,
+  listDocumentRecords,
 };

@@ -1,18 +1,20 @@
-import { expect, test } from "@playwright/test";
+﻿import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { withRegistryPermissions } from "./registry-permissions";
 
 function accessToken(role: string, permissions: string[]) {
   const payload = Buffer.from(JSON.stringify({
     sub: "uat-sales-rep",
     email: "sales.rep@example.test",
     role_name: role,
-    permissions,
+    permissions: withRegistryPermissions(role, permissions),
     exp: Math.floor(Date.now() / 1000) + 3600,
   })).toString("base64url");
   return `test.${payload}.signature`;
 }
 
 test("Sales Rep creates a draft order and cannot approve it", async ({ page }) => {
-  const token = accessToken("Sales Rep", ["sales.order.create"]);
+  const token = accessToken("Sales Rep", ["sales.view", "sales.order.create"]);
   let createdOrder: Record<string, unknown> | null = null;
 
   await page.route("**/api/v1/**", async (route) => {
@@ -28,7 +30,7 @@ test("Sales Rep creates a draft order and cannot approve it", async ({ page }) =
     } else if (path === "/auth/login" && method === "POST") {
       await route.fulfill({ json: { access_token: token, csrf_token: "uat-csrf-token", user: {
         id: "uat-sales-rep", email: "sales.rep@example.test", username: "sales.rep",
-        role_name: "Sales Rep", permissions: ["sales.order.create"],
+        role_name: "Sales Rep", permissions: withRegistryPermissions("Sales Rep", ["sales.view", "sales.order.create"]),
       } } });
     } else if (path === "/auth/me") {
       await route.fulfill({
@@ -37,7 +39,7 @@ test("Sales Rep creates a draft order and cannot approve it", async ({ page }) =
           email: "sales.rep@example.test",
           username: "sales.rep",
           role_name: "Sales Rep",
-          permissions: ["sales.order.create"],
+          permissions: withRegistryPermissions("Sales Rep", ["sales.view", "sales.order.create"]),
         },
       });
     } else if (path === "/master/customers") {
@@ -68,8 +70,21 @@ test("Sales Rep creates a draft order and cannot approve it", async ({ page }) =
   await page.getByLabel("Email or username").fill("sales.rep@example.test");
   await page.getByLabel("Password").fill("uat-password");
   await page.getByRole("button", { name: "Sign In" }).click();
-  await page.getByRole("link", { name: "Sales orders", exact: true }).click();
+  await page.getByRole("button", { name: "Sales" }).click();
+  await page.getByRole("link", { name: "Sales Orders", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sales & Orders" })).toBeVisible();
+  const accessibility = await new AxeBuilder({ page }).analyze();
+  expect(accessibility.violations, JSON.stringify(accessibility.violations)).toEqual([]);
+  await page.getByRole("tab", { name: "Credit & pipeline" }).click();
+  await expect(page).toHaveURL(/tab=credit/);
+  await page.getByRole("tab", { name: "Orders & fulfilment" }).click();
+  await expect(page).not.toHaveURL(/tab=/);
+  await page.goBack();
+  await expect(page).toHaveURL(/tab=credit/);
+  await expect(page.getByRole("tab", { name: "Credit & pipeline" })).toHaveAttribute("aria-selected", "true");
+  await page.goForward();
+  await expect(page).not.toHaveURL(/tab=/);
+  await expect(page.getByRole("tab", { name: "Orders & fulfilment" })).toHaveAttribute("aria-selected", "true");
   const newOrderButton = page.getByRole("button", { name: "New Sales Order" });
   await newOrderButton.click();
   await expect(page.getByRole("dialog", { name: "Create Sales Order" })).toBeVisible();

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getTestContext, getCustomerId, getItemId, pool } = require("./helpers");
 const sales = require("../../src/services/salesService");
+const { getApprovalRequestForDocument } = require("../../src/services/approvalWorkflowService");
 
 async function setCreditFixtures(ctx, customerId, limit) {
   const customer = await pool.query("SELECT credit_limit,credit_hold FROM erp_customers WHERE id=$1", [customerId]);
@@ -85,6 +86,13 @@ test("credit overrides require a different approver, expire, and are audited", a
     const approved = await sales.approveSalesOrderCreditOverride({ companyId: ctx.companyId, userId: reviewer.rows[0].id,
       orderId: order.id, reason: "Temporary customer credit exception" });
     assert.ok(new Date(approved.credit_override_expires_at) > new Date());
+    const approvalRequest = await getApprovalRequestForDocument({
+      companyId: ctx.companyId,
+      documentType: "sales.credit_override",
+      documentId: String(order.id),
+    });
+    assert.equal(approvalRequest.status, "approved");
+    assert.equal(approvalRequest.actions.length, 1);
     const confirmed = await sales.confirmSalesOrder({ companyId: ctx.companyId, userId: ctx.userId, orderId: order.id });
     assert.equal(confirmed.ok, true);
     const audit = await pool.query("SELECT COUNT(*)::int AS n FROM erp_audit_log WHERE entity_id=$1 AND action IN ('sales_credit_override_approved','sales_credit_override_used')", [order.id]);

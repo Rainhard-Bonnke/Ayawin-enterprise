@@ -1,6 +1,11 @@
 import { z } from "zod";
+import { moneyStringSchema } from "@/schemas/common";
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date.");
+const isoDate = z.string().refine((value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Use a valid calendar date.");
 const salesLineSchema = z.object({
   item_id: z.string().min(1, "Select an item."),
   quantity: z.number().finite().positive("Quantity must be greater than zero."),
@@ -48,5 +53,43 @@ export const posCheckoutSchema = salesOrderBaseSchema.extend({
   amount_received: z.number().finite().min(0, "Amount received cannot be negative.").optional(),
 });
 
+const promotionValueSchema = z
+  .string()
+  .trim()
+  .regex(/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,4})?$/, "Enter a non-negative value with no more than four decimal places.");
+
+export const salesPromotionSchema = z
+  .object({
+    code: z.string().trim().min(1, "Enter a promotion code.").max(40),
+    name: z.string().trim().min(1, "Enter a promotion name.").max(200),
+    type: z.enum(["percentage", "amount", "buy_x_get_y", "bundle", "volume_tier"]),
+    value: promotionValueSchema,
+    effective_from: isoDate,
+    effective_to: z.union([z.literal(""), isoDate]),
+    usage_limit: z.union([
+      z.literal(""),
+      z.string().regex(/^[1-9][0-9]*$/, "Usage limit must be a positive whole number."),
+    ]),
+    customer_group: z.string().trim().max(100),
+  })
+  .superRefine((promotion, context) => {
+    if (promotion.type === "amount" && !moneyStringSchema.safeParse(promotion.value).success) {
+      context.addIssue({
+        code: "custom",
+        path: ["value"],
+        message: "Enter an amount with exactly two decimal places.",
+      });
+    }
+
+    if (promotion.effective_to && promotion.effective_to < promotion.effective_from) {
+      context.addIssue({
+        code: "custom",
+        path: ["effective_to"],
+        message: "The end date cannot be before the start date.",
+      });
+    }
+  });
+
 export type InvoiceFormValues = z.infer<typeof invoiceSchema>;
 export type SalesOrderFormValues = z.infer<typeof salesOrderSchema>;
+export type SalesPromotionFormValues = z.infer<typeof salesPromotionSchema>;
