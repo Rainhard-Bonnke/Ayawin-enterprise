@@ -3,36 +3,52 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const allowedTypes = [
-  "tax_invoice",
-  "customer_statement",
-  "credit_note",
-  "official_receipt",
-  "delivery_note",
-  "purchase_order",
-  "goods_received_note",
-  "payslip",
-  "journal_voucher",
-  "payment_voucher",
-];
-
-test("Phase 2 PDF route supports all ten ported document types", () => {
+test("PDF route refuses to manufacture placeholder documents", () => {
   const route = fs.readFileSync(path.resolve(__dirname, "../src/routes/v1/platform.js"), "utf8");
-  for (const type of allowedTypes) {
-    assert.ok(route.includes(type), `missing document type ${type}`);
-  }
+  assert.match(
+    route,
+    /router\.get\(\s*"\/documents\/:documentType\/:documentId\/pdf",\s*requirePermission\("documents\.view"\),\s*\(_req, res\)\s*=>\s*res\.status\(501\)/,
+  );
+  assert.doesNotMatch(route, /renderDocumentPdf\(/);
+  assert.doesNotMatch(route, /company:\s*\{\s*name:\s*"Ayawin ERP"/);
+  assert.doesNotMatch(route, /lines:\s*\[\]/);
 });
 
 test("document engine computes SHA256 and exposes persistent record helpers", () => {
   const engine = require("../src/services/documentEngine");
   assert.equal(typeof engine.persistFinalDocument, "function");
   assert.equal(typeof engine.listDocumentRecords, "function");
-  assert.match(fs.readFileSync(path.resolve(__dirname, "../migrations/137_phase2_platform_persistence.sql"), "utf8"), /CREATE TABLE IF NOT EXISTS erp_documents/);
+  assert.match(
+    fs.readFileSync(
+      path.resolve(__dirname, "../migrations/137_phase2_platform_persistence.sql"),
+      "utf8",
+    ),
+    /CREATE TABLE IF NOT EXISTS erp_documents/,
+  );
 });
 
-test("document engine renders COPY watermarks and QR verification payload", () => {
-  const route = fs.readFileSync(path.resolve(__dirname, "../src/routes/v1/platform.js"), "utf8");
-  assert.match(route, /COPY/);
-  assert.match(route, /documents\/verify/);
-  assert.match(route, /X-Document-Sha256/);
+test("document engine rejects incomplete company and document data", async () => {
+  const { renderDocumentPdf } = require("../src/services/documentEngine");
+  const validDocument = {
+    company: { name: "Ayawin", taxRegistrationNo: "P051000099Z", address: "Nairobi" },
+    documentType: "tax_invoice",
+    title: "Tax Invoice",
+    number: "INV-001",
+    issuedAt: "2026-11-13",
+    status: "DRAFT",
+    parties: { name: "Customer" },
+    lines: [{ description: "Beverage", quantity: 1, unitPrice: 10, amount: 10 }],
+    totals: { subtotal: 10, tax: 0, total: 10 },
+    preparedBy: "Test User",
+    qrUrl: "https://example.test/verify/INV-001",
+  };
+  await assert.rejects(
+    async () =>
+      renderDocumentPdf({ ...validDocument, company: { name: "Ayawin", address: "Nairobi" } }),
+    /Company name, KRA PIN, and address are required/,
+  );
+  await assert.rejects(
+    async () => renderDocumentPdf({ ...validDocument, lines: [] }),
+    /At least one real document line is required/,
+  );
 });

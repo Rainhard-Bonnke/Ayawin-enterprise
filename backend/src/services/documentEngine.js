@@ -12,15 +12,53 @@ function renderDocumentPdf({
   title,
   number,
   issuedAt,
-  status = "DRAFT",
-  parties = {},
-  lines = [],
-  totals = {},
+  status,
+  parties,
+  lines,
+  totals,
   notes = "",
-  preparedBy = "",
+  preparedBy,
   approvedBy = "",
-  qrUrl = "",
+  qrUrl,
 }) {
+  const normalizedStatus = typeof status === "string" ? status.toUpperCase() : "";
+  if (!company?.name || !company?.taxRegistrationNo || !company?.address) {
+    throw new Error("Company name, KRA PIN, and address are required");
+  }
+  if (!documentType || !title || !number || !issuedAt || !preparedBy || !qrUrl) {
+    throw new Error(
+      "Document type, title, number, date, preparer, and verification URL are required",
+    );
+  }
+  if (!["DRAFT", "FINAL", "VOID", "COPY"].includes(normalizedStatus)) {
+    throw new Error("Document status must be DRAFT, FINAL, VOID, or COPY");
+  }
+  if (normalizedStatus === "FINAL" && !approvedBy) {
+    throw new Error("Approved by is required for a final document");
+  }
+  if (!parties?.name) throw new Error("A document party is required");
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw new Error("At least one real document line is required");
+  }
+  for (const line of lines) {
+    if (
+      !line?.description ||
+      !Number.isFinite(Number(line.quantity)) ||
+      !Number.isFinite(Number(line.unitPrice)) ||
+      !Number.isFinite(Number(line.amount))
+    ) {
+      throw new Error("Every document line must include a description and finite amounts");
+    }
+  }
+  if (
+    !totals ||
+    !Number.isFinite(Number(totals.subtotal)) ||
+    !Number.isFinite(Number(totals.tax)) ||
+    !Number.isFinite(Number(totals.total))
+  ) {
+    throw new Error("Document subtotal, tax, and total are required");
+  }
+
   const doc = new PDFDocument({ size: "A4", margin: 48, compress: false });
   const chunks = [];
 
@@ -29,29 +67,32 @@ function renderDocumentPdf({
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    doc.fontSize(18).font("Helvetica-Bold").text(company?.name || "Ayawin ERP", { align: "left" });
-    doc.fontSize(10).fillColor("#475467").text(company?.taxRegistrationNo ? `KRA PIN: ${company.taxRegistrationNo}` : "KRA PIN: N/A");
+    doc.fontSize(18).font("Helvetica-Bold").text(company.name, { align: "left" });
+    doc.fontSize(10).fillColor("#475467").text(`KRA PIN: ${company.taxRegistrationNo}`);
     doc.moveDown(0.3);
-    doc.text(company?.address || "");
+    doc.text(company.address);
     doc.text(company?.contacts || "");
 
     doc.moveDown(0.8);
-    doc.fontSize(16).font("Helvetica-Bold").fillColor("#111827").text(title || documentType || "Document");
-    doc.fontSize(10).font("Helvetica").text(`Document No: ${number || "N/A"}`);
-    doc.text(`Date: ${issuedAt || new Date().toISOString().slice(0, 10)}`);
-    doc.text(`Status: ${status.toUpperCase()}`);
+    doc.fontSize(16).font("Helvetica-Bold").fillColor("#111827").text(title);
+    doc.fontSize(10).font("Helvetica").text(`Document No: ${number}`);
+    doc.text(`Date: ${issuedAt}`);
+    doc.text(`Status: ${normalizedStatus}`);
 
-    const watermarked = status && status.toUpperCase() !== "POSTED" && status.toUpperCase() !== "APPROVED";
+    const watermarked = normalizedStatus !== "FINAL";
     if (watermarked) {
       doc.save();
       doc.rotate(-20, { origin: [230, 300] });
-      doc.fillColor("rgba(95, 99, 112, 0.12)").fontSize(42).text("DRAFT", { align: "center" });
+      doc
+        .fillColor("rgba(95, 99, 112, 0.12)")
+        .fontSize(42)
+        .text(normalizedStatus, { align: "center" });
       doc.restore();
     }
 
     doc.moveDown(1);
     doc.fontSize(9).font("Helvetica-Bold").text("Customer / Supplier");
-    doc.fontSize(9).font("Helvetica").text(parties?.name || "");
+    doc.fontSize(9).font("Helvetica").text(parties.name);
     doc.text(parties?.contact || "");
     doc.text(parties?.email || "");
 
@@ -64,16 +105,19 @@ function renderDocumentPdf({
         y = 60;
       }
       doc.fontSize(8).font("Helvetica");
-      doc.text(`${line.description || "Item"}  ${line.quantity || 0} x ${line.unitPrice || 0}`, { continued: true });
-      doc.text(`   ${line.amount || 0}`, { align: "right" });
+      doc.text(`${line.description}  ${line.quantity} x ${line.unitPrice}`, { continued: true });
+      doc.text(`   ${line.amount}`, { align: "right" });
       y = doc.y + 8;
     });
 
     doc.moveDown(1.2);
     doc.fontSize(9).font("Helvetica-Bold").text("Totals");
-    doc.fontSize(9).font("Helvetica").text(`Subtotal: ${Number(totals.subtotal || 0).toFixed(2)}`);
-    doc.text(`VAT: ${Number(totals.tax || 0).toFixed(2)}`);
-    doc.text(`Total: ${Number(totals.total || 0).toFixed(2)}`);
+    doc
+      .fontSize(9)
+      .font("Helvetica")
+      .text(`Subtotal: ${Number(totals.subtotal).toFixed(2)}`);
+    doc.text(`VAT: ${Number(totals.tax).toFixed(2)}`);
+    doc.text(`Total: ${Number(totals.total).toFixed(2)}`);
 
     if (notes) {
       doc.moveDown(1.1);
@@ -89,12 +133,15 @@ function renderDocumentPdf({
     if (qrUrl) {
       const qrcode = require("qrcode");
       const payload = buildQrPayload({ type: documentType, id: number, verificationUrl: qrUrl });
-      qrcode.toString(payload, { type: "terminal", small: true }, (error, code) => {
-        if (!error) {
-          doc.moveDown(1);
-          doc.fontSize(8).font("Helvetica-Bold").text("Verification QR payload");
-          doc.fontSize(7).font("Courier").text(code || payload);
+      qrcode.toBuffer(payload, { type: "png", errorCorrectionLevel: "H" }, (error, image) => {
+        if (error) {
+          reject(error);
+          doc.end();
+          return;
         }
+        doc.moveDown(1);
+        doc.fontSize(8).font("Helvetica-Bold").text("Verification QR");
+        doc.image(image, { width: 72, height: 72 });
         doc.end();
       });
       return;
@@ -104,9 +151,26 @@ function renderDocumentPdf({
   });
 }
 
-async function persistFinalDocument({ companyId, documentType, documentId, documentNumber, pdfBuffer, createdBy, status = "final", db = pool }) {
-  if (!companyId || !documentType || !documentId || !documentNumber || !Buffer.isBuffer(pdfBuffer)) {
-    throw new Error("companyId, documentType, documentId, documentNumber, and PDF buffer are required");
+async function persistFinalDocument({
+  companyId,
+  documentType,
+  documentId,
+  documentNumber,
+  pdfBuffer,
+  createdBy,
+  status = "final",
+  db = pool,
+}) {
+  if (
+    !companyId ||
+    !documentType ||
+    !documentId ||
+    !documentNumber ||
+    !Buffer.isBuffer(pdfBuffer)
+  ) {
+    throw new Error(
+      "companyId, documentType, documentId, documentNumber, and PDF buffer are required",
+    );
   }
   const sha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
   const storageKey = `documents/${companyId}/${documentType}/${documentNumber}/${Date.now()}-${sha256.slice(0, 12)}.pdf`;
@@ -117,12 +181,24 @@ async function persistFinalDocument({ companyId, documentType, documentId, docum
      ON CONFLICT (company_id, document_type, document_number, version)
      DO UPDATE SET sha256=erp_documents.sha256
      RETURNING *`,
-    [companyId, documentType, documentId, documentNumber, sha256, storageKey, status, createdBy || null],
+    [
+      companyId,
+      documentType,
+      documentId,
+      documentNumber,
+      sha256,
+      storageKey,
+      status,
+      createdBy || null,
+    ],
   );
   return { ...result.rows[0], sha256, storageKey, buffer: pdfBuffer };
 }
 
-async function listDocumentRecords({ companyId, documentType = null, documentId = null }, db = pool) {
+async function listDocumentRecords(
+  { companyId, documentType = null, documentId = null },
+  db = pool,
+) {
   if (!companyId) throw new Error("companyId is required");
   const result = await db.query(
     `SELECT * FROM erp_documents

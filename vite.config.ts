@@ -59,6 +59,11 @@ export default defineConfig(({ command, mode }) => {
       react(),
       tsconfigPaths(),
     ],
+    build: {
+      rolldownOptions: {
+        external: ["@aws-sdk/client-s3"],
+      },
+    },
     server: {
       host: true,
       allowedHosts: true,
