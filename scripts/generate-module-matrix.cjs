@@ -1,5 +1,69 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const ts = require("typescript");
+
+function getProperty(node, name) {
+  return node.properties.find((property) => property.name?.text === name);
+}
+
+function stringArray(node) {
+  return node && ts.isArrayLiteralExpression(node)
+    ? node.elements.filter(ts.isStringLiteral).map((element) => element.text)
+    : [];
+}
+
+function readRegistryEvidence() {
+  const registryPath = path.resolve(__dirname, "../src/config/modules.ts");
+  const source = ts.createSourceFile(
+    registryPath,
+    fs.readFileSync(registryPath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const declarations = new Map(
+    source.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) =>
+        statement.declarationList.declarations.map((declaration) => [
+          declaration.name.text,
+          declaration.initializer,
+        ]),
+      ),
+  );
+  const registry = declarations.get("registryModules");
+  const documents = declarations.get("documentTypesByEntry");
+  if (!registry || !documents) throw new Error("Could not read the module registry definitions.");
+
+  const documentTypesByEntry = new Map(
+    documents.properties.map((property) => [
+      property.name.text.replace(/^["']|["']$/g, ""),
+      stringArray(property.initializer),
+    ]),
+  );
+  const evidence = [];
+  for (const module of registry.elements) {
+    const moduleId = getProperty(module, "id").initializer.text;
+    const moduleTitle = getProperty(module, "title").initializer.text;
+    const entriesName = getProperty(module, "entries").initializer.text;
+    const entries = declarations.get(entriesName);
+    if (!entries) throw new Error(`Could not read registry entries for ${moduleId}.`);
+    for (const call of entries.elements) {
+      const [id, title, route] = call.arguments;
+      const entryId = id.text;
+      const viewCode = `${moduleId}.${entryId.replace(/-/g, "_")}.view`;
+      evidence.push({
+        moduleTitle,
+        title: title.text,
+        route: route.text,
+        viewCode,
+        documentTypes: documentTypesByEntry.get(entryId) ?? [],
+      });
+    }
+  }
+  return evidence;
+}
+
+const registryEvidence = readRegistryEvidence();
 
 const rows = [
   [
@@ -18,13 +82,13 @@ const rows = [
     "A3",
     "Forms and validation",
     "In progress",
-    "RHF/Zod forms cover login, customer create/edit, CRM lead/activity/opportunity/quote/order conversion, expense claims/reimbursements, fixed asset registration/disposal/depreciation, cash/bank account setup, bank statement reconciliation, Accounts Payable bill/payment, Tax Management categories/remittance, Supplier Credit Notes, Sales orders and targets, commission plans, five HR controls (claims, profile changes, leave rules, future changes, retention), Master Data parties and warehouses, VAT rate versions, Procurement supplier details, and Users invitation, role, IP allowlist, and MFA forms. Users validate contact fields, IPv4/IPv6 CIDR, role names, and six-digit MFA codes. Procurement supplier, purchase-order, goods-receipt, and receive-dialog component tests cover saved terms, filters, action delegation, line edits, and loading/empty states. Shared generic schemas validate dates, money, quantities, and form-specific fields without introducing statutory values. Frontend suite: 267/267.",
+    "RHF/Zod forms cover login, customer create/edit, CRM lead/activity/opportunity/quote/order conversion, expense claims/reimbursements, fixed asset registration/disposal/depreciation, cash/bank account setup, bank statement reconciliation, Accounts Payable bill/payment, Tax Management categories/remittance, Supplier Credit Notes, Sales orders and targets, commission plans, five HR controls (claims, profile changes, leave rules, future changes, retention), Master Data parties and warehouses, VAT rate versions, Procurement supplier details, and Users invitation, role, IP allowlist, and MFA forms. Users validate contact fields, IPv4/IPv6 CIDR, role names, and six-digit MFA codes. Procurement supplier, purchase-order, goods-receipt, and receive-dialog component tests cover saved terms, filters, action delegation, line edits, and loading/empty states. Shared generic schemas validate dates, money, quantities, and form-specific fields without introducing statutory values. Frontend suite: 278/278.",
   ],
   [
     "A4",
     "Frontend structure and permissions",
     "In progress",
-    "A registry now drives module navigation, route access, dashboard cards, breadcrumbs, and command search; sidebar module and submodule dropdowns are styled as a nested navigation tree with active-route highlights, accessible toggles, and a deep-link test for ancestor expansion. Multi-currency and canonical cross-links are covered by tests. The Users page delegates search, role/sort filters, table rendering, loading/error/empty states, confirmation-gated deactivation, pagination, and the active-session panel (including retryable error/loading/empty states and revoke delegation) to tested components; its page is 943 lines. CRM lead register search, stage, convert, and archive actions are delegated through a tested component with permission and loading/error/empty coverage; the page is 786 lines. Accounts Payable uses finance.ap.view/create/approve with additive migration carry-forward, three AP browser journeys, and a permission-aware payment register component; its page is 612 lines. Its payment and supplier bill forms plus its extracted payment register, and the HR employee, attendance, leave, payroll, recruitment, lifecycle and employee account-linking dialog are extracted into feature components; lifecycle, onboarding and payroll query state/actions now use dedicated hooks; inventory stock normalization, summary KPI cards, findings queue, reorder/expiry panels, stock table, filters, and transfer dialog now live in feature files, reducing its page to 387 lines; Route Closures register and review table are extracted into a tested component, reducing its page to 278 lines. The Invoices register search, sort, table, row selection, and pagination are now a tested feature component; invoice create and detail dialogs are tested for line/tax state, verification, and permission-gated invoice actions; its page is 502 lines. An invoice detail browser journey verifies the submitted hash. Sales Orders filters, table, workflow action controls, export, and pagination are a tested feature component; Sales Credit & Pipeline analytics are a tested panel with loading/error/empty states; its page is 788 lines. Supplier Credit Notes maker-checker register actions are now a tested component and its parent page is 706 lines. Accounting reporting, VAT, aging, journal, cash flow, fiscal-period/year, summary, and export components are extracted and covered; its route is 385 lines. Cash & Bank cash book filters and journal display are extracted with tests; its route is 381 lines. Fixed Assets register, summary, and depreciation dialog are extracted with tests; its route is 384 lines. Settings warehouse and notification template panels are extracted and its static tax rates now link to Tax Management; its route is 396 lines. Financial Reporting readiness queries the selected-period close checklist and VAT return; component/browser coverage confirms locked working papers are not labeled filed. Invoice create/detail and Sales create/pick/detail workflows still need extraction. Master Data CSV/import, VAT history, product items, customer/supplier forms, and warehouse forms are extracted into feature files; Procurement supplier editing, directory, health summary, purchase-order workspace, goods-receipt history, and receive-lines dialog are extracted into components; its parent page is 550 lines; HR is 400 lines. 22 feature pages remain over 400 lines; Material Returns, Material Requisitions, and POS checkout panel components are extracted and tested; Material Returns registers and empty states are now handled by a tested component; role-wide browser/axe coverage and other Phase 1 work remain.",
+    "Registry-driven routes and per-entry view/create/edit/approve codes are present; migration 143 adds scoped grants and sensitive-workspace exclusions. Inventory routes are authenticated and no longer require procurement.view. Migration 130 also granted broad legacy actions to seeded templates, and migration 143 does not revoke them; multiple API routes and UI controls still consume those codes, so scoped action least-privilege is not enforced and task 1.4 remains incomplete. The exact Attachment 1 tree was not provided, so the repository tree is not claimed to match it. Feature extraction remains in progress.",
   ],
   [
     "A5",
@@ -42,7 +106,7 @@ const rows = [
     "A7",
     "Tests and CI",
     "In progress",
-    "Frontend unit tests pass (267/267); lint and TypeScript pass. Focused Users and Accounts Payable Playwright journeys pass (1/1 and 3/3) against the dev server. Sidebar interaction tests cover styled module and submodule dropdowns and open ancestor groups for a deep-linked Driver Stock route. Production build passes when run with the required filesystem access; the production Nitro Finance/Fixed Assets journey passes (1/1), and the production Settings warehouse and Tax Management cross-link journey passes (1/1). Full role-wide Playwright/axe remains unverified. Latest backend unit run: 179/179 passed. Latest backend e2e run: 58/65 passed, 6 failed, 1 skipped (fresh CI database precondition). Failures: expense-claim route returns 404, GL rebuild comparison, reorder supplier link, two payroll flows with no open fiscal period, and Sales Manager role segregation. CI, staging, and role-wide route/axe coverage remain.",
+    "The sidebar timeout was traced to Vitest launching 94 workers and fixed with a four-worker cap, not a larger timeout. Role journeys use bounded batches without fixed waits. After registry-scoped permission fixture updates, the complete Playwright suite passed twice consecutively (135/135 each run); the full frontend suite passed (94 files, 278 tests). Scoped frontend tests and Phase 1 backend permission tests passed. Typecheck, production build, and scoped lint passed. Backend e2e was not run; migration 143 has not been applied to a live database.",
   ],
 ];
 
@@ -56,6 +120,17 @@ const content = [
   "|---|---|---|---|",
   ...rows.map(
     ([task, module, status, details]) => `| ${task} | ${module} | ${status} | ${details} |`,
+  ),
+  "",
+  "## Registered sub-module evidence",
+  "",
+  "This table documents the current registry only. It is not proof that the missing Attachment 1 tree matches the implementation.",
+  "",
+  "| Module | Sub-module | Route | View permission | Document types | Evidence |",
+  "|---|---|---|---|---|---|",
+  ...registryEvidence.map(
+    ({ moduleTitle, title, route, viewCode, documentTypes }) =>
+      `| ${moduleTitle} | ${title} | \`${route}\` | \`${viewCode}\` | ${documentTypes.join(", ") || "none"} | \`src/config/modules.test.ts\`; \`e2e/module-authorization-journey.spec.ts\` |`,
   ),
   "",
 ].join("\n");

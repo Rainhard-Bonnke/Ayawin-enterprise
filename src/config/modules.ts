@@ -84,6 +84,12 @@ const crossLink = (
   permissionCodes: readonly string[],
 ): ModuleCrossLink => ({ id, title, route, permissionCodes });
 
+export const moduleEntryPermissionCode = (
+  moduleId: string,
+  entryId: string,
+  action: "view" | "create" | "edit" | "approve",
+) => `${moduleId}.${entryId.replace(/-/g, "_")}.${action}`;
+
 const sales = [
   entry("sales-dashboard", "Sales Dashboard", "/sales/dashboard", Activity, ["sales.view"]),
   entry("pos", "Point of Sale", "/pos", ShoppingCart, ["sales.view"], ["sales.receipt.create"]),
@@ -891,7 +897,7 @@ const platform = [
   entry("settings", "Settings", "/settings", Settings, ["foundation.view"], ["foundation.edit"]),
 ];
 
-export const moduleRegistry: readonly ModuleDefinition[] = [
+const registryModules: readonly ModuleDefinition[] = [
   {
     id: "sales",
     title: "Sales",
@@ -899,7 +905,9 @@ export const moduleRegistry: readonly ModuleDefinition[] = [
     icon: ShoppingCart,
     entries: sales,
     crossLinks: [
-      crossLink("sales-receivables", "Receivables", "/accounts-receivable", ["finance.view"]),
+      crossLink("sales-receivables", "Receivables", "/accounts-receivable", [
+        "finance.accounts_receivable.view",
+      ]),
     ],
   },
   {
@@ -909,7 +917,9 @@ export const moduleRegistry: readonly ModuleDefinition[] = [
     icon: Package,
     entries: inventory,
     crossLinks: [
-      crossLink("inventory-overview", "Inventory Overview", "/inventory", ["inventory.view"]),
+      crossLink("inventory-overview", "Inventory Overview", "/inventory", [
+        "inventory.item_master.view",
+      ]),
     ],
   },
   {
@@ -919,7 +929,9 @@ export const moduleRegistry: readonly ModuleDefinition[] = [
     icon: Wallet,
     entries: finance,
     crossLinks: [
-      crossLink("finance-audit-compliance", "Audit and Compliance", "/audit-logs", ["audit.view"]),
+      crossLink("finance-audit-compliance", "Audit and Compliance", "/audit-logs", [
+        "platform.audit_logs.view",
+      ]),
       crossLink("finance-reports", "Reports", "/reports", ["reports.view"]),
     ],
   },
@@ -931,11 +943,13 @@ export const moduleRegistry: readonly ModuleDefinition[] = [
     entries: procurement,
     crossLinks: [
       crossLink("procurement-goods-received", "Goods Received", "/goods-received", [
-        "procurement.view",
+        "inventory.goods_received.view",
       ]),
-      crossLink("supplier-invoices", "Supplier Invoices", "/accounts-payable", ["finance.ap.view"]),
+      crossLink("supplier-invoices", "Supplier Invoices", "/accounts-payable", [
+        "finance.supplier_bills.view",
+      ]),
       crossLink("purchase-returns", "Purchase Returns", "/supplier-credit-notes", [
-        "finance.ap.view",
+        "finance.supplier_credit_notes.view",
       ]),
     ],
   },
@@ -957,6 +971,144 @@ export const moduleRegistry: readonly ModuleDefinition[] = [
     entries: platform,
   },
 ];
+
+const documentTypesByEntry: Readonly<Record<string, readonly string[]>> = {
+  pos: ["pos_receipt", "x_report", "z_report", "till_count_sheet"],
+  crm: ["customer_visit_report"],
+  "crm-quotations": ["quotation"],
+  "sales-orders": ["sales_order_confirmation", "proforma_invoice"],
+  invoices: ["tax_invoice", "debit_note", "credit_note"],
+  "pick-lists": ["pick_list"],
+  dispatch: ["load_dispatch_sheet"],
+  delivery: ["delivery_note", "proof_of_delivery"],
+  "route-closures": ["route_settlement_sheet"],
+  "sales-returns": ["return_authorisation", "goods_return_note", "credit_note", "refund_voucher"],
+  "price-lists": ["price_list"],
+  promotions: ["promotion_sheet"],
+  "sales-targets": ["target_sheet", "achievement_statement", "commission_statement"],
+  "item-master": ["item_list", "barcode_shelf_labels"],
+  "goods-received": ["goods_received_note"],
+  "receiving-inspection": ["receiving_discrepancy_report", "rejection_note"],
+  "stock-transfers": ["transfer_request", "transfer_note", "transfer_receipt", "discrepancy_report"],
+  "stock-taking": ["stock_sheet", "count_summary", "variance_report"],
+  "stock-adjustments": ["stock_adjustment_voucher"],
+  "expiry-lots": ["expiry_report"],
+  "lots-expiry": ["disposal_write_off_note"],
+  "quarantine": ["disposal_write_off_note"],
+  "replenishment-suggestions": ["reorder_suggestion_report"],
+  valuation: ["stock_valuation_report", "cost_adjustment_voucher"],
+  "inventory-returns": ["supplier_return_note"],
+  "material-requisitions": ["material_requisition"],
+  "material-issues": ["material_issue_note"],
+  "material-returns": ["material_return_note"],
+  "general-ledger": ["general_ledger_report"],
+  "chart-of-accounts": ["chart_of_accounts"],
+  journals: ["journal_voucher"],
+  "accounts-receivable": [
+    "official_receipt",
+    "customer_statement",
+    "overdue_reminder",
+    "demand_letter",
+    "ageing_report",
+    "aged_receivables",
+    "balance_confirmation_letter",
+  ],
+  "accounts-payable": ["aged_payables", "supplier_statement_reconciliation"],
+  "supplier-bills": ["supplier_invoice_register", "bill_approval_voucher"],
+  "supplier-payments": ["remittance_advice"],
+  "withholding-tax": [],
+  "supplier-credit-notes": ["purchase_return_note", "debit_note"],
+  "cash-bank": ["payment_voucher", "receipt_voucher"],
+  "petty-cash": ["petty_cash_voucher"],
+  cheques: ["cheque_register"],
+  "bank-transfers": ["bank_transfer_advice"],
+  "bank-reconciliation": ["bank_reconciliation_statement"],
+  "budget-forecasting": ["budget_sheet", "budget_versus_actual", "cash_flow_forecast"],
+  assets: ["acquisition_form", "asset_tag_label", "asset_register", "transfer_form"],
+  depreciation: ["depreciation_schedule"],
+  "asset-disposals": ["disposal_form"],
+  vat: ["vat3_working_paper", "tax_computation_schedule"],
+  "withholding-tax-management": ["wht_schedule", "wht_certificate"],
+  "tax-calendar": ["tax_calendar"],
+  expenses: ["expense_claim_form", "expense_voucher", "mileage_log"],
+  "payroll-accounting": ["payroll_journal"],
+  "financial-reporting": ["financial_statements_pack", "management_pack"],
+  suppliers: ["supplier_application_form", "approved_supplier_list", "supplier_scorecard"],
+  "purchase-requisitions": ["purchase_requisition"],
+  rfq: ["request_for_quotation", "quotation_comparison", "award_recommendation"],
+  "purchase-orders": ["purchase_order"],
+  "purchase-order-amendments": ["po_amendment", "po_cancellation_notice"],
+  contracts: ["contract", "contract_expiry_notice"],
+  tenders: ["tender_notice", "tender_opening_record", "bid_evaluation_sheet", "award_letter"],
+  "cost-allocation": ["allocation_schedule", "cost_centre_statement"],
+  "organization-structure": ["organisation_chart", "position_description"],
+  employees: [
+    "employee_profile",
+    "employment_contract",
+    "appointment_letter",
+    "confirmation_letter",
+    "promotion_letter",
+    "transfer_letter",
+    "resignation_acceptance",
+    "termination_letter",
+    "certificate_of_service",
+    "employment_verification_letter",
+  ],
+  recruitment: [
+    "manpower_requisition",
+    "job_advertisement",
+    "interview_score_sheet",
+    "offer_letter",
+    "rejection_letter",
+    "onboarding_checklist",
+  ],
+  "attendance-time": ["attendance_report", "timesheet", "overtime_approval", "shift_roster"],
+  leave: ["leave_application", "leave_approval", "leave_balance_statement"],
+  payroll: [
+    "payslip",
+    "payroll_register",
+    "bank_payment_schedule",
+    "p9",
+    "statutory_returns",
+    "final_dues_statement",
+  ],
+  performance: ["appraisal_form", "improvement_plan", "performance_summary"],
+  "training-development": [
+    "training_needs_analysis",
+    "training_calendar",
+    "training_attendance_sheet",
+    "training_evaluation_form",
+    "training_record",
+  ],
+  "discipline-compliance": [
+    "incident_report",
+    "show_cause_letter",
+    "hearing_notice",
+    "warning_letter",
+    "outcome_letter",
+    "grievance_form",
+    "compliance_register",
+  ],
+  "benefits-claims": ["benefit_enrolment_form", "claim_form", "claim_statement", "benefits_summary"],
+  "audit-logs": ["audit_trail_report", "access_review_report", "auditor_pack"],
+};
+
+export const moduleRegistry: readonly ModuleDefinition[] = registryModules.map((module) => ({
+  ...module,
+  entries: module.entries.map((item) => ({
+    ...item,
+    permissions: {
+      viewCodes: [moduleEntryPermissionCode(module.id, item.id, "view")],
+      actionCodes: [
+        ...item.permissions.actionCodes,
+        moduleEntryPermissionCode(module.id, item.id, "create"),
+        moduleEntryPermissionCode(module.id, item.id, "edit"),
+        moduleEntryPermissionCode(module.id, item.id, "approve"),
+      ],
+    },
+    documentTypes: documentTypesByEntry[item.id] ?? [],
+  })),
+}));
 
 export const systemNavigation: readonly SystemNavigationEntry[] = [
   { id: "dashboard", title: "Dashboard", route: "/", icon: Activity, viewCodes: [] },

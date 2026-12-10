@@ -43,7 +43,18 @@ function entryForPath(path: string) {
 
 export function registryEntryForUrl(url: string) {
   const normalized = url.split("#")[0];
-  return registryEntries.find((entry) => entry.route === normalized) ?? entryForPath(normalized);
+  const [pathname, query = ""] = normalized.split("?");
+  const parameters = new URLSearchParams(query);
+  const matchingEntries = registryEntries
+    .filter((entry) => {
+      const [entryPath, entryQuery] = entry.route.split("?");
+      if (entryPath !== pathname) return false;
+      if (!entryQuery) return true;
+      const expected = new URLSearchParams(entryQuery);
+      return [...expected].every(([key, value]) => parameters.get(key) === value);
+    })
+    .sort((left, right) => Number(Boolean(right.route.includes("?"))) - Number(Boolean(left.route.includes("?"))));
+  return matchingEntries[0] ?? entryForPath(pathname);
 }
 
 export function isRegistryRouteActive(route: string, url: string) {
@@ -87,7 +98,7 @@ export function canAccessPath(user: PermissionUser, path: string) {
     if (pathname === "/leave-attendance") return hasPermission(user, "hr.view");
     return true;
   }
-  const matched = entryForPath(pathname);
+  const matched = registryEntryForUrl(path);
   const canonicalAccess = Boolean(
     matched &&
     [...matched.permissions.viewCodes, ...matched.permissions.actionCodes].some((permission) =>
@@ -109,7 +120,7 @@ export function requiredPermissionsForPath(path: string) {
   if (pathname === "/my-work")
     return ["hr.self.view", "hr.view", "sales.view", "finance.view", "fleet.view"];
   if (pathname === "/leave-attendance") return ["hr.view"];
-  const matched = entryForPath(pathname);
+  const matched = registryEntryForUrl(path);
   return matched ? [...matched.permissions.viewCodes, ...matched.permissions.actionCodes] : [];
 }
 
