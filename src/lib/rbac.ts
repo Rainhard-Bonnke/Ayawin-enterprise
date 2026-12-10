@@ -53,7 +53,10 @@ export function registryEntryForUrl(url: string) {
       const expected = new URLSearchParams(entryQuery);
       return [...expected].every(([key, value]) => parameters.get(key) === value);
     })
-    .sort((left, right) => Number(Boolean(right.route.includes("?"))) - Number(Boolean(left.route.includes("?"))));
+    .sort(
+      (left, right) =>
+        Number(Boolean(right.route.includes("?"))) - Number(Boolean(left.route.includes("?"))),
+    );
   return matchingEntries[0] ?? entryForPath(pathname);
 }
 
@@ -89,13 +92,9 @@ export function canAccessPath(user: PermissionUser, path: string) {
           [...entry.permissions.viewCodes, ...entry.permissions.actionCodes].some((code) =>
             hasPermission(user, code),
           ),
-        ) || systemNavigation[1].viewCodes.some((code) => hasPermission(user, code))
+        ) ||
+        systemNavigation.some((entry) => entry.viewCodes.some((code) => hasPermission(user, code)))
       );
-    if (pathname === "/my-work")
-      return ["hr.self.view", "hr.view", "sales.view", "finance.view", "fleet.view"].some((code) =>
-        hasPermission(user, code),
-      );
-    if (pathname === "/leave-attendance") return hasPermission(user, "hr.view");
     return true;
   }
   const matched = registryEntryForUrl(path);
@@ -116,10 +115,6 @@ export function canAccessPath(user: PermissionUser, path: string) {
 }
 
 export function requiredPermissionsForPath(path: string) {
-  const pathname = path.split("?")[0];
-  if (pathname === "/my-work")
-    return ["hr.self.view", "hr.view", "sales.view", "finance.view", "fleet.view"];
-  if (pathname === "/leave-attendance") return ["hr.view"];
   const matched = registryEntryForUrl(path);
   return matched ? [...matched.permissions.viewCodes, ...matched.permissions.actionCodes] : [];
 }
@@ -160,7 +155,7 @@ export function visibleModulesForUser(user: PermissionUser) {
         ),
       };
     })
-    .filter((module) => module.entries.length > 0);
+    .filter((module) => module.entries.length > 0 || Boolean(module.crossLinks?.length));
 }
 
 export function searchVisibleModules(user: PermissionUser, query: string) {

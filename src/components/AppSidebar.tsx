@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { BrandMark } from "@/components/BrandMark";
+import { moduleNavigationItems } from "@/config/modules";
 import { useAuth } from "@/lib/auth";
 import {
   canSeeModuleEntry,
@@ -40,6 +41,7 @@ function SidebarTreeEntry({
   collapsed = false,
   onNavigate,
   alertCount = 0,
+  pendingApprovalCount = 0,
 }: {
   module: VisibleModule;
   entry: VisibleModule["entries"][number];
@@ -49,6 +51,7 @@ function SidebarTreeEntry({
   collapsed?: boolean;
   onNavigate?: () => void;
   alertCount?: number;
+  pendingApprovalCount?: number;
 }) {
   const permitted = canSeeModuleEntry(user, entry);
   const active = isRegistryRouteActive(entry.route, path);
@@ -72,6 +75,14 @@ function SidebarTreeEntry({
               {alertCount}
             </Badge>
           )}
+          {!collapsed && entry.id === "approvals-inbox" && pendingApprovalCount > 0 && (
+            <Badge
+              aria-label={`${pendingApprovalCount} pending approvals`}
+              className="ml-auto h-5 min-w-5 justify-center px-1"
+            >
+              {pendingApprovalCount}
+            </Badge>
+          )}
         </Link>
       ) : (
         <div className="px-3 py-2 text-xs font-semibold text-sidebar-foreground/70">
@@ -90,6 +101,7 @@ function SidebarTreeEntry({
             collapsed={collapsed}
             onNavigate={onNavigate}
             alertCount={alertCount}
+            pendingApprovalCount={pendingApprovalCount}
           />
         ))}
     </div>
@@ -122,28 +134,27 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         <section key={module.id} className="mb-3">
           <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{module.title}</h2>
           <div className="grid gap-1">
-            {module.entries
-              .filter((entry) => !entry.parentId)
-              .map((entry) => (
+            {moduleNavigationItems(module).map((item) =>
+              item.kind === "entry" ? (
                 <SidebarTreeEntry
-                  key={entry.id}
+                  key={item.entry.id}
                   module={module}
-                  entry={entry}
+                  entry={item.entry}
                   user={user}
                   path={path}
                   onNavigate={onNavigate}
                 />
-              ))}
-            {module.crossLinks?.map((link) => (
-              <Link
-                key={link.id}
-                to={link.route}
-                onClick={onNavigate}
-                className={`ml-7 block rounded-md px-2 py-1 text-xs ${path === link.route ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent"}`}
-              >
-                {link.title} (link)
-              </Link>
-            ))}
+              ) : (
+                <Link
+                  key={item.link.id}
+                  to={item.link.route}
+                  onClick={onNavigate}
+                  className={`ml-7 block rounded-md px-2 py-1 text-xs ${isRegistryRouteActive(item.link.route, path) ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent"}`}
+                >
+                  {item.link.title} (link)
+                </Link>
+              ),
+            )}
           </div>
         </section>
       ))}
@@ -284,33 +295,33 @@ export function AppSidebar() {
               <CollapsibleContent asChild>
                 <SidebarGroupContent>
                   <SidebarMenu className="gap-1">
-                    {module.entries
-                      .filter((entry) => !entry.parentId)
-                      .map((entry) => (
-                        <SidebarMenuItem key={entry.id}>
+                    {moduleNavigationItems(module).map((item) =>
+                      item.kind === "entry" ? (
+                        <SidebarMenuItem key={item.entry.id}>
                           <SidebarTreeEntry
                             module={module}
-                            entry={entry}
+                            entry={item.entry}
                             user={user}
                             path={path}
                             collapsed={collapsed}
                             alertCount={inventoryAlertCount}
+                            pendingApprovalCount={pendingApprovalCount}
                           />
                         </SidebarMenuItem>
-                      ))}
-                    {module.crossLinks?.map((link) => (
-                      <SidebarMenuItem key={link.id}>
-                        <SidebarMenuButton
-                          asChild
-                          isActive={isActive(link.route)}
-                          className="h-9 rounded-xl px-3 text-xs text-sidebar-foreground/70"
-                        >
-                          <Link to={link.route}>
-                            <span>{link.title} (link)</span>
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
+                      ) : (
+                        <SidebarMenuItem key={item.link.id}>
+                          <SidebarMenuButton
+                            asChild
+                            isActive={isActive(item.link.route)}
+                            className="h-9 rounded-xl px-3 text-xs text-sidebar-foreground/70"
+                          >
+                            <Link to={item.link.route}>
+                              <span>{item.link.title} (link)</span>
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ),
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </CollapsibleContent>

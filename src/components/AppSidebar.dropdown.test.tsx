@@ -32,7 +32,7 @@ describe("AppSidebar module dropdown rows", () => {
   afterEach(cleanup);
 
   beforeEach(() => {
-    state.path = "/sales/crm/leads";
+    state.path = "/sales/crm/leads?tab=leads";
     state.user = {
       id: "admin-1",
       role: "Admin",
@@ -59,13 +59,13 @@ describe("AppSidebar module dropdown rows", () => {
 
     const salesDropdown = screen.getByRole("button", { name: "Sales" });
     expect(salesDropdown.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("link", { name: /^CRM$/ })).toBeDefined();
+    expect(screen.getByRole("link", { name: /^Customer Relationship Management$/ })).toBeDefined();
     await user.click(salesDropdown);
     expect(salesDropdown.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("link", { name: /^CRM$/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Customer Relationship Management$/ })).toBeNull();
     await user.click(salesDropdown);
     expect(salesDropdown.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("link", { name: /^CRM$/ })).toBeDefined();
+    expect(screen.getByRole("link", { name: /^Customer Relationship Management$/ })).toBeDefined();
 
     const financeDropdown = screen.getByRole("button", { name: "Finance and Accounting" });
     await user.click(financeDropdown);
@@ -76,8 +76,8 @@ describe("AppSidebar module dropdown rows", () => {
     client.clear();
   });
 
-  it("opens the parent module for a directly loaded nested workspace", () => {
-    state.path = "/driver-stock";
+  it("opens the parent module for the canonical Delivery workspace", () => {
+    state.path = "/delivery";
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -88,7 +88,7 @@ describe("AppSidebar module dropdown rows", () => {
     );
     const salesDropdown = screen.getByRole("button", { name: "Sales" });
     expect(salesDropdown.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("link", { name: /Driver Stock/ })).toBeDefined();
+    expect(screen.getByRole("link", { name: /^Delivery Management$/ })).toBeDefined();
     client.clear();
   });
 
@@ -109,7 +109,7 @@ describe("AppSidebar module dropdown rows", () => {
     expect(
       screen.getByRole("button", { name: "Finance and Accounting" }).getAttribute("aria-expanded"),
     ).toBe("false");
-    expect(screen.queryByRole("link", { name: /^CRM$/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Customer Relationship Management$/ })).toBeNull();
     client.clear();
   });
 });

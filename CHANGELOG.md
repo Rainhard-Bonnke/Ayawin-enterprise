@@ -1,5 +1,7 @@
 # Changelog
 
+- P0 scope alignment: added the authoritative scope contract and per-sub-module status evidence; aligned registry navigation, permission-code seeding, and legacy route redirects to that tree. Added a CI scope/status/document-catalogue check. The document PDF endpoint now returns `501 Not Implemented` instead of persisting synthetic empty PDFs, and the renderer rejects missing company or document data. These changes do not mean any sub-module is complete; see `docs/STATUS.md`.
+
 - Phase 2.1 approval-engine work in progress: workflows load from PostgreSQL; request actions enforce maker-checker and duplicate protection under row locks; parallel approvals, timed delegation, per-step escalation, position-based eligibility, and the Approvals Inbox are available. Sales discount and credit-override approvals use the engine and are integration-tested. Other approval flows, document posting gates, and document timelines remain outstanding.
 
 - Added a production Playwright journey for Settings that verifies warehouse search, URL-backed tabs, browser Back restoration, and the Tax Management cross-link; saved browser evidence at `docs/evidence/settings-tax-management-link.png`.

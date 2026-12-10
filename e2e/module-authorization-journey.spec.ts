@@ -48,6 +48,28 @@ async function mockApiAndSignIn(page: Page, user: ReturnType<typeof makeUser>) {
     if (path === "/auth/login" && request.method() === "POST")
       return route.fulfill({ json: { access_token: token, csrf_token: "uat-csrf", user } });
     if (path === "/auth/me") return route.fulfill({ json: user });
+    if (path === "/hr/me") return route.fulfill({ json: {} });
+    if (
+      [
+        "/hr/me/attendance",
+        "/hr/me/leave-types",
+        "/hr/me/leave-applications",
+        "/hr/me/leave-balances",
+        "/hr/me/payslips",
+        "/hr/me/claims",
+        "/hr/me/profile-change-requests",
+        "/hr/recruitment/requisitions",
+        "/hr/recruitment/vacancies",
+        "/hr/recruitment/candidates",
+        "/master/warehouses",
+        "/platform/org/grades",
+        "/platform/org/cost-centres",
+        "/platform/imports/jobs",
+        "/platform/reminders",
+        "/platform/documents",
+      ].includes(path)
+    )
+      return route.fulfill({ json: [] });
     if (path === "/sales/promotions") return route.fulfill({ json: [] });
     if (path === "/sales/receivables/aging")
       return route.fulfill({ json: { rows: [], totals: {}, as_of: "2026-11-20" } });
@@ -218,7 +240,7 @@ for (const [role, permissions] of Object.entries(rolePermissions)) {
         expect(
           accessibility.violations.map(
             (violation) =>
-              `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
+              `${violation.id}: ${violation.nodes.map((node) => `${node.target.join(" ")} ${node.failureSummary ?? ""}`).join(", ")}`,
           ),
           `${role} ${entry.route} accessibility violations`,
         ).toEqual([]);

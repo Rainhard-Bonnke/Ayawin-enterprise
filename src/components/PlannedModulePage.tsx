@@ -3,7 +3,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { registryEntries } from "@/config/modules";
 import { useAuth } from "@/lib/auth";
-import { canAccessPath, canSeeModuleEntry, requiredPermissionsForPath } from "@/lib/rbac";
+import {
+  canAccessPath,
+  canSeeModuleEntry,
+  registryEntryForUrl,
+  requiredPermissionsForPath,
+} from "@/lib/rbac";
 
 function AccessDenied({ route, parentRoute }: { route: string; parentRoute: string }) {
   const permissions = requiredPermissionsForPath(route);
@@ -24,7 +29,7 @@ function AccessDenied({ route, parentRoute }: { route: string; parentRoute: stri
 
 function RegistryLandingPage({ route, includeOutlet }: { route: string; includeOutlet: boolean }) {
   const { user } = useAuth();
-  const entry = registryEntries.find((candidate) => candidate.route === route);
+  const entry = registryEntryForUrl(route);
   if (!entry) {
     return (
       <Card role="alert">
@@ -90,7 +95,7 @@ export function PlannedModulePage({
 }) {
   const { user } = useAuth();
   const entry = registryEntries.find((candidate) => candidate.route === route);
-  const title = entry?.title ?? "Planned workspace";
+  const title = entry?.title ?? "Workspace";
   if (!canAccessPath(user, route)) {
     return <AccessDenied route={route} parentRoute={parentRoute} />;
   }
@@ -100,10 +105,10 @@ export function PlannedModulePage({
       <PageHeader title={title} description={description} />
       <Card>
         <CardContent className="p-6">
-          <p className="font-medium">This workspace is planned.</p>
+          <p className="font-medium">Not built yet</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            The route and permission are registered. The working screens will be delivered in a
-            later phase.
+            This workspace is registered and permission-gated, but its working screen is not
+            available yet.
           </p>
         </CardContent>
       </Card>
@@ -118,8 +123,8 @@ export function ModuleLandingPage({ route }: { route: string }) {
 }
 
 export function RegistryWorkspacePage() {
-  const route = useRouterState({ select: (state) => state.location.pathname });
-  const entry = registryEntries.find((candidate) => candidate.route === route);
+  const route = useRouterState({ select: (state) => state.location.href });
+  const entry = registryEntryForUrl(route);
   if (!entry) {
     return (
       <Card role="alert">
@@ -139,10 +144,7 @@ export function RegistryWorkspacePage() {
   return (
     <PlannedModulePage
       route={route}
-      description={
-        entry.description ??
-        `${entry.title} is registered and permission-gated; its working screen is planned.`
-      }
+      description={entry.description ?? `${entry.title} is registered and permission-gated.`}
       parentRoute={parentRoute}
     />
   );

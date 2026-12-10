@@ -5,10 +5,10 @@ import { Route as taxManagementRoute } from "@/routes/_app.tax-management";
 describe("module registry navigation", () => {
   it("contains the finance workspaces under one canonical Finance module", () => {
     for (const [route, title] of [
-      ["/cash-bank", "Cash & Bank"],
-      ["/budget-forecasting", "Budget & Forecasting"],
+      ["/cash-bank", "Cash and Bank"],
+      ["/budget-forecasting", "Budget and Forecasting"],
       ["/tax-management", "Tax Management"],
-      ["/expenses-management", "Expenses Management"],
+      ["/expenses-management", "Expenses"],
       ["/financial-reporting", "Financial Reporting"],
       ["/fixed-assets", "Fixed Assets"],
     ]) {

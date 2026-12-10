@@ -133,22 +133,20 @@ test("migration 143 seeds scoped permissions and carries existing navigation for
 
 test("platform persistence APIs use specific permissions seeded by migration 131", () => {
   const requiredRoutes = [
-    [/router\.get\("\/documents\/:documentType\/:documentId\/attachments"/, "documents.view"],
-    [/router\.post\("\/documents\/:documentType\/:documentId\/attachments"/, "documents.create"],
-    [/router\.get\("\/documents\/:documentType\/:documentId\/attachments\/:attachmentId"/, "documents.view"],
-    [/router\.get\("\/org-hierarchy"/, "org.view"],
-    [/router\.post\("\/org-hierarchy"/, "org.manage"],
-    [/router\.get\("\/branch-dimensions"/, "finance.view"],
-    [/router\.post\("\/branch-dimensions"/, "finance.branch.manage"],
-    [/router\.get\("\/reminders"/, "notifications.view"],
-    [/router\.post\("\/reminders"/, "notifications.create"],
-    [/router\.get\("\/reminders\/due"/, "notifications.view"],
+    [/router\.get\(\s*["']\/documents\/:documentType\/:documentId\/attachments["'][\s\S]{0,180}?requirePermission\(\s*["']documents\.view["']\s*\)/, "documents.view"],
+    [/router\.post\(\s*["']\/documents\/:documentType\/:documentId\/attachments["'][\s\S]{0,180}?requirePermission\(\s*["']documents\.create["']\s*\)/, "documents.create"],
+    [/router\.get\(\s*["']\/documents\/:documentType\/:documentId\/attachments\/:attachmentId["'][\s\S]{0,180}?requirePermission\(\s*["']documents\.view["']\s*\)/, "documents.view"],
+    [/router\.get\(\s*["']\/org-hierarchy["'][\s\S]{0,180}?requirePermission\(\s*["']org\.view["']\s*\)/, "org.view"],
+    [/router\.post\(\s*["']\/org-hierarchy["'][\s\S]{0,180}?requirePermission\(\s*["']org\.manage["']\s*\)/, "org.manage"],
+    [/router\.get\(\s*["']\/branch-dimensions["'][\s\S]{0,180}?requirePermission\(\s*["']finance\.view["']\s*\)/, "finance.view"],
+    [/router\.post\(\s*["']\/branch-dimensions["'][\s\S]{0,180}?requirePermission\(\s*["']finance\.branch\.manage["']\s*\)/, "finance.branch.manage"],
+    [/router\.get\(\s*["']\/reminders["'][\s\S]{0,180}?requirePermission\(\s*["']notifications\.view["']\s*\)/, "notifications.view"],
+    [/router\.post\(\s*["']\/reminders["'][\s\S]{0,180}?requirePermission\(\s*["']notifications\.create["']\s*\)/, "notifications.create"],
+    [/router\.get\(\s*["']\/reminders\/due["'][\s\S]{0,180}?requirePermission\(\s*["']notifications\.view["']\s*\)/, "notifications.view"],
   ];
   assert.match(platformRoutes, /router\.use\(authenticateErp\)/);
   for (const [routePattern, permission] of requiredRoutes) {
-    const routeLine = platformRoutes.split("\n").find((line) => routePattern.test(line));
-    assert.ok(routeLine, `expected ${routePattern}`);
-    assert.match(routeLine, new RegExp(`requirePermission\\(\\"${permission}\\"\\)`), routeLine);
+    assert.match(platformRoutes, routePattern, `expected a route protected by ${permission}`);
   }
 
   const migration = fs.readFileSync(path.resolve(__dirname, "../migrations/131_phase1_platform_persistence.sql"), "utf8");

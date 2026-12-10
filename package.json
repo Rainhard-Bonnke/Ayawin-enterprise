@@ -14,7 +14,7 @@
     "test:frontend": "vitest run --config vitest.config.ts",
     "test:no-legacy-frontend": "node --test scripts/no-legacy-frontend.test.cjs scripts/no-effect-network-fetch.test.cjs",
     "test:e2e:frontend": "playwright test",
-    "docs:module-matrix": "node scripts/generate-module-matrix.cjs",
+    "check:scope": "node scripts/check-scope-registry.cjs",
     "lint": "eslint . --rule \"prettier/prettier: off\"",
     "format": "prettier --write .",
     "ci:phase10": "node scripts/phase10-ci.cjs"
@@ -106,7 +106,8 @@
   "overrides": {
     "minimatch": "^11.0.1",
     "exceljs": {
-      "uuid": "^11.1.1"
+      "uuid": "^11.1.1",
+      "unzipper": "^0.12.5"
     }
   }
 }

@@ -72,8 +72,8 @@ jobs:
       - name: Run frontend schema tests
         run: npm run test:frontend
 
-      - name: Check Phase A module matrix
-        run: node scripts/generate-module-matrix.cjs --check
+      - name: Check scope registry and status evidence
+        run: npm run check:scope
 
       - name: Typecheck frontend
         run: npx tsc --noEmit

@@ -98,5 +98,5 @@ test("a sales user cannot open user administration", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Users & Roles" })).toHaveCount(0);
   await page.goto("/users");
   await expect(page.getByRole("heading", { name: /access to this workspace/ })).toBeVisible();
-  await expect(page.getByText(/users\.view|users\.edit|users\.create/)).toBeVisible();
+  await expect(page.getByText(/platform\.users_and_roles\.view/)).toBeVisible();
 });

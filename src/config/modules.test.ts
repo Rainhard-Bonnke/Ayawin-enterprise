@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { moduleRegistry, registryEntries, systemRoutes } from "./modules";
+import {
+  legacyRouteRedirects,
+  moduleNavigationItems,
+  moduleRegistry,
+  registryEntries,
+  systemRoutes,
+} from "./modules";
 import {
   canAccessPath,
   isRegistryRouteActive,
@@ -12,15 +18,12 @@ import {
 
 describe("module registry", () => {
   it("groups view and action codes under each entry's permissions", () => {
-    const inventory = registryEntries.find((entry) => entry.id === "stock-adjustments");
+    const inventory = registryEntries.find((entry) => entry.id === "stock-taking");
 
-    expect(inventory?.permissions.viewCodes).toEqual(["inventory.stock_adjustments.view"]);
+    expect(inventory?.permissions.viewCodes).toEqual(["inventory.stock_taking.view"]);
     expect(inventory?.permissions.actionCodes).toEqual([
-      "inventory.adjust",
-      "inventory.approve",
-      "inventory.stock_adjustments.create",
-      "inventory.stock_adjustments.edit",
-      "inventory.stock_adjustments.approve",
+      "inventory.stock_taking.create",
+      "inventory.stock_taking.approve",
     ]);
   });
 
@@ -29,7 +32,9 @@ describe("module registry", () => {
 
     expect(multiCurrency?.moduleId).toBe("finance");
     expect(multiCurrency?.permissions.viewCodes).toEqual(["finance.multi_currency.view"]);
-    expect(canAccessPath({ permissions: ["finance.multi_currency.view"] } as never, "/multi-currency")).toBe(true);
+    expect(
+      canAccessPath({ permissions: ["finance.multi_currency.view"] } as never, "/multi-currency"),
+    ).toBe(true);
   });
 
   it("gives Accounts Payable a Finance-specific view and action permission set", () => {
@@ -37,69 +42,80 @@ describe("module registry", () => {
     expect(accountsPayable?.moduleId).toBe("finance");
     expect(accountsPayable?.permissions.viewCodes).toEqual(["finance.accounts_payable.view"]);
     expect(accountsPayable?.permissions.actionCodes).toEqual([
-      "finance.ap.create",
-      "finance.ap.approve",
       "finance.accounts_payable.create",
       "finance.accounts_payable.edit",
       "finance.accounts_payable.approve",
     ]);
-    expect(canAccessPath({ permissions: ["finance.accounts_payable.view"] } as never, "/accounts-payable")).toBe(
-      true,
-    );
+    expect(
+      canAccessPath(
+        { permissions: ["finance.accounts_payable.view"] } as never,
+        "/accounts-payable",
+      ),
+    ).toBe(true);
     expect(canAccessPath({ permissions: ["finance.view"] } as never, "/accounts-payable")).toBe(
       false,
     );
   });
 
-  it("gives Material Requisitions Inventory create and approve permissions", () => {
-    const requisitions = registryEntries.find((entry) => entry.id === "material-requisitions");
-    expect(requisitions?.moduleId).toBe("inventory");
-    expect(requisitions?.permissions.viewCodes).toEqual(["inventory.material_requisitions.view"]);
-    expect(requisitions?.permissions.actionCodes).toEqual([
-      "inventory.material_requisition.create",
-      "inventory.material_requisition.approve",
-      "inventory.material_requisitions.create",
-      "inventory.material_requisitions.edit",
-      "inventory.material_requisitions.approve",
-    ]);
+  it("keeps inventory authorization independent from procurement permissions", () => {
+    const receiving = registryEntries.find((entry) => entry.id === "stock-receiving");
+    expect(receiving?.permissions.viewCodes).toEqual(["inventory.stock_receiving.view"]);
+    expect(
+      canAccessPath(
+        { permissions: ["inventory.stock_receiving.view"] } as never,
+        "/goods-received",
+      ),
+    ).toBe(true);
+    expect(canAccessPath({ permissions: ["procurement.view"] } as never, "/goods-received")).toBe(
+      false,
+    );
   });
 
-  it("uses a nested canonical route for CRM leads", () => {
-    const crm = registryEntries.find((entry) => entry.id === "crm");
-    const leads = registryEntries.find((entry) => entry.id === "crm-leads");
-    expect(crm?.route).toBe("/sales/crm");
-    expect(leads?.route).toBe("/sales/crm/leads");
-    expect(canAccessPath({ permissions: ["sales.crm_leads.view"] } as never, "/sales/crm/leads")).toBe(true);
+  it("uses the canonical CRM route with a shareable tab", () => {
+    const crm = registryEntries.find((entry) => entry.id === "customer-relationship-management");
+    expect(crm?.route).toBe("/sales/crm/leads?tab=leads");
+    expect(
+      canAccessPath(
+        { permissions: ["sales.customer_relationship_management.view"] } as never,
+        crm!.route,
+      ),
+    ).toBe(true);
   });
 
   it("uses validated URL tabs as distinct deep links for HR workspaces", () => {
-    expect(registryEntryForUrl("/hr?tab=attendance")?.id).toBe("attendance-time");
-    expect(registryEntryForUrl("/hr?tab=leave")?.id).toBe("leave");
+    expect(registryEntryForUrl("/hr?tab=attendance")?.id).toBe("attendance-and-time");
+    expect(registryEntryForUrl("/hr?tab=leave")?.id).toBe("leave-management");
     expect(isRegistryRouteActive("/hr?tab=attendance", "/hr?tab=attendance")).toBe(true);
     expect(isRegistryRouteActive("/hr?tab=attendance", "/hr?tab=leave")).toBe(false);
     expect(isRegistryRouteActive("/hr", "/hr?tab=attendance")).toBe(false);
-    expect(canAccessPath({ permissions: ["hr.leave.view"] } as never, "/hr?tab=leave")).toBe(true);
+    expect(
+      canAccessPath({ permissions: ["hr.leave_management.view"] } as never, "/hr?tab=leave"),
+    ).toBe(true);
   });
 
-  it("allows planned workspaces through their registered action permission", () => {
-    expect(canAccessPath({ permissions: ["hr.recruitment.manage"] } as never, "/hr/recruitment")).toBe(true);
+  it("allows registered HR recruitment through its view permission", () => {
+    expect(
+      canAccessPath(
+        { permissions: ["hr.recruitment_and_hiring.view"] } as never,
+        "/hr?tab=recruitment",
+      ),
+    ).toBe(true);
   });
 
   it("allows action-only direct routes without exposing view-only navigation", () => {
-    const salesRep = { permissions: ["sales.order.create"] } as never;
+    const salesRep = { permissions: ["sales.sales_orders.create"] } as never;
     expect(canAccessPath(salesRep, "/")).toBe(true);
     expect(canAccessPath(salesRep, "/sales")).toBe(true);
     expect(visibleModulesForUser(salesRep)).toEqual([]);
   });
 
-  it("searches only permitted workspaces and retains their parent navigation", () => {
+  it("searches only permitted registered workspaces", () => {
     const user = {
-      permissions: ["sales.delivery.view", "sales.driver_stock.view"],
+      permissions: ["sales.delivery_management.view"],
     } as never;
-    const results = searchVisibleModules(user, "driver");
+    const results = searchVisibleModules(user, "delivery");
     expect(results.flatMap((module) => module.entries.map((entry) => entry.id))).toEqual([
       "delivery-management",
-      "driver-stock",
     ]);
     expect(searchVisibleModules(user, "accounts receivable")).toEqual([]);
   });
@@ -110,7 +126,12 @@ describe("module registry", () => {
   });
 
   it("maps the complete authoritative Attachment 2 document catalogue", () => {
-    const assigned = new Set(registryEntries.flatMap((entry) => entry.documentTypes));
+    const assigned = new Set([
+      ...registryEntries.flatMap((entry) => entry.documentTypes),
+      ...moduleRegistry.flatMap((module) =>
+        (module.crossLinks ?? []).flatMap((link) => link.documentTypes),
+      ),
+    ]);
     const catalogue = new Set([
       "quotation",
       "customer_visit_report",
@@ -284,15 +305,12 @@ describe("module registry", () => {
     expect(moduleRegistry.map((module) => module.title)).toContain("Human Resource");
   });
 
-  it("matches the Round 4 module tree and nested workspaces", () => {
+  it("matches the authoritative scope tree, including cross-link order", () => {
     const tree = (moduleId: string) => {
-      const entries = moduleRegistry.find((module) => module.id === moduleId)?.entries ?? [];
-      return entries
-        .filter((entry) => !entry.parentId)
-        .map((parent) => [
-          parent.id,
-          entries.filter((entry) => entry.parentId === parent.id).map((entry) => entry.id),
-        ]);
+      const module = moduleRegistry.find((candidate) => candidate.id === moduleId)!;
+      return moduleNavigationItems(module).map((item) =>
+        item.kind === "entry" ? item.entry.title : `${item.link.title} (link)`,
+      );
     };
 
     expect(moduleRegistry.map((module) => module.title)).toEqual([
@@ -304,137 +322,113 @@ describe("module registry", () => {
       "Platform and Administration",
     ]);
     expect(tree("sales")).toEqual([
-      ["sales-dashboard", []],
-      ["pos", []],
-      ["crm", ["crm-leads", "crm-opportunities", "crm-quotations", "customers", "crm-complaints"]],
-      ["sales-orders", []],
-      ["invoices", []],
-      [
-        "delivery-management",
-        ["pick-lists", "dispatch", "delivery", "route-closures", "driver-stock"],
-      ],
-      ["sales-returns", []],
-      ["pricing", ["price-lists", "promotions", "discount-approvals"]],
-      ["sales-targets", []],
-      ["sales-reports", []],
+      "POS",
+      "Customer Relationship Management",
+      "Sales Orders",
+      "Invoicing",
+      "Delivery Management",
+      "Sales Returns",
+      "Receivables",
+      "Pricing and Discounts",
+      "Sales Targets and Commission",
+      "Sales Reports",
     ]);
     expect(tree("inventory")).toEqual([
-      ["item-master", []],
-      ["stock-receiving", ["goods-received", "receiving-inspection", "landed-costs"]],
-      ["stock-transfers", []],
-      ["stock-taking", ["stock-sheets", "stock-counts", "stock-adjustments"]],
-      ["expiry-lots", ["lots-expiry", "quarantine"]],
-      ["replenishment", ["reorder-alerts", "replenishment-suggestions"]],
-      ["valuation", []],
-      ["inventory-returns", []],
-      ["material-requisitions", ["material-issues", "material-returns"]],
-      ["inventory-reports", ["stock-analysis", "stock-movements"]],
+      "Inventory Master",
+      "Stock Receiving",
+      "Stock Transfer",
+      "Stock Taking",
+      "Expiry",
+      "Reorder Points and Replenishment",
+      "Valuation",
+      "Returns",
+      "Inventory Reports",
     ]);
     expect(tree("finance")).toEqual([
-      [
-        "general-ledger",
-        ["chart-of-accounts", "journals", "opening-balances", "period-close", "branch-dimensions"],
-      ],
-      ["accounts-receivable", []],
-      [
-        "accounts-payable",
-        ["supplier-bills", "supplier-payments", "withholding-tax", "supplier-credit-notes"],
-      ],
-      [
-        "cash-bank",
-        [
-          "bank-accounts",
-          "cash-book",
-          "petty-cash",
-          "cheques",
-          "bank-transfers",
-          "bank-reconciliation",
-        ],
-      ],
-      ["budget-forecasting", []],
-      ["fixed-assets", ["assets", "depreciation", "asset-disposals"]],
-      ["tax", ["vat", "withholding-tax-management", "etims", "tax-calendar"]],
-      ["expenses", []],
-      ["payroll-accounting", []],
-      ["financial-reporting", []],
-      ["multi-currency", []],
+      "General Ledger",
+      "Accounts Receivable (link)",
+      "Accounts Payable",
+      "Cash and Bank",
+      "Budget and Forecasting",
+      "Fixed Assets",
+      "Tax Management",
+      "Expenses",
+      "Payroll Accounting",
+      "Financial Reporting",
+      "Multi-currency",
+      "Audit and Compliance (link)",
+      "Finance Reports",
     ]);
     expect(tree("procurement")).toEqual([
-      ["suppliers", []],
-      ["purchase-requisitions", []],
-      ["rfq", []],
-      ["purchase-orders", ["purchase-order-amendments"]],
-      ["procurement-approvals", []],
-      ["contracts-tenders", ["contracts", "tenders"]],
-      ["cost-allocation", []],
-      ["procurement-reports", []],
+      "Supplier Management",
+      "Purchase Requisitions",
+      "Requests for Quotation",
+      "Purchase Orders",
+      "Goods Received (link)",
+      "Supplier Invoicing (link)",
+      "Purchase Returns",
+      "Procurement Approval",
+      "Contracts and Tenders",
+      "Cost and Expense Allocation",
+      "Procurement Reports",
     ]);
     expect(tree("hr")).toEqual([
-      ["organization-structure", []],
-      ["employees", []],
-      ["recruitment", []],
-      ["attendance-time", []],
-      ["leave", []],
-      ["payroll", []],
-      ["performance", []],
-      ["training-development", []],
-      ["discipline-compliance", []],
-      ["benefits-claims", []],
-      ["hr-reports", []],
+      "Employee Management",
+      "Recruitment and Hiring",
+      "Attendance and Time",
+      "Leave Management",
+      "Payroll Management",
+      "Performance Management",
+      "Training and Development",
+      "Discipline and Compliance",
+      "Employee Self-Service",
+      "Benefits and Claims",
+      "Organisation Structure",
+      "HR Reports",
     ]);
     expect(tree("platform")).toEqual([
-      ["approvals-inbox", []],
-      ["documents", []],
-      ["master-data", []],
-      ["users", []],
-      ["audit-logs", []],
-      ["integrations", ["etims-integration", "mpesa-integration", "notifications-integration"]],
-      ["import", []],
-      ["settings", []],
-    ]);
-    expect(moduleRegistry.find((module) => module.id === "sales")?.crossLinks).toMatchObject([
-      { id: "sales-receivables", title: "Receivables", route: "/accounts-receivable" },
-    ]);
-    expect(moduleRegistry.find((module) => module.id === "inventory")?.crossLinks).toMatchObject([
-      { id: "inventory-overview", title: "Inventory Overview", route: "/inventory" },
+      "Approvals Inbox",
+      "Documents",
+      "Master Data",
+      "Users and Roles",
+      "Audit Logs",
+      "Integrations",
+      "Import",
+      "Settings",
     ]);
     expect(moduleRegistry.find((module) => module.id === "finance")?.crossLinks).toMatchObject([
+      {
+        id: "finance-accounts-receivable",
+        title: "Accounts Receivable",
+        route: "/accounts-receivable",
+      },
       { id: "finance-audit-compliance", title: "Audit and Compliance", route: "/audit-logs" },
-      { id: "finance-reports", title: "Reports", route: "/reports" },
     ]);
     expect(moduleRegistry.find((module) => module.id === "procurement")?.crossLinks).toMatchObject([
       { id: "procurement-goods-received", title: "Goods Received", route: "/goods-received" },
-      { id: "supplier-invoices", title: "Supplier Invoices", route: "/accounts-payable" },
-      { id: "purchase-returns", title: "Purchase Returns", route: "/supplier-credit-notes" },
-    ]);
-    expect(moduleRegistry.find((module) => module.id === "hr")?.crossLinks).toMatchObject([
-      { id: "employee-self-service", title: "Employee Self-Service", route: "/my-work" },
+      {
+        id: "procurement-supplier-invoicing",
+        title: "Supplier Invoicing",
+        route: "/accounts-payable",
+      },
     ]);
   });
 
-  it("nests Fleet workspaces under Delivery Management without requiring sales.view", () => {
-    const salesModule = visibleModulesForUser({
-      permissions: [
-        "sales.delivery.view",
-        "sales.route_closures.view",
-        "sales.driver_stock.view",
-      ],
-    } as never).find(
-      (module) => module.id === "sales",
+  it("preserves legacy URL redirects for removed sub-module paths", () => {
+    expect(legacyRouteRedirects["/driver-stock"]).toBe("/delivery?tab=driver-stock");
+    expect(legacyRouteRedirects["/material-requisitions"]).toBe(
+      "/stock-analysis?tab=material-requisitions",
     );
-    expect(salesModule?.entries.map((entry) => entry.id)).toEqual([
-      "delivery-management",
-      "delivery",
-      "route-closures",
-      "driver-stock",
-    ]);
-    expect(canAccessPath({ permissions: ["sales.delivery.view"] } as never, "/delivery")).toBe(true);
+    expect(
+      canAccessPath({ permissions: ["sales.delivery_management.view"] } as never, "/delivery"),
+    ).toBe(true);
   });
 
   it("registers every application file route or marks it as a system route", () => {
     const routeDirectory = resolve(process.cwd(), "src/routes");
     const registeredPaths = new Set([
       ...registryEntries.map((entry) => entry.route.split("?")[0]),
+      ...Object.keys(legacyRouteRedirects),
       ...moduleRegistry.flatMap((module) =>
         (module.crossLinks ?? []).map((link) => link.route.split("?")[0]),
       ),
@@ -493,11 +487,11 @@ describe("module registry", () => {
       .map((name) => readFileSync(resolve(migrationsDirectory, name), "utf8"))
       .join("\n");
     const scopedMigration = readFileSync(
-      resolve(migrationsDirectory, "143_phase1_submodule_permissions.sql"),
+      resolve(migrationsDirectory, "146_canonical_scope_permissions.sql"),
       "utf8",
     );
-    expect(scopedMigration).toContain("module_id || '.' || replace(entry_id, '-', '_')");
-    expect(scopedMigration).toContain("CROSS JOIN (VALUES ('view'), ('create'), ('edit'), ('approve'))");
+    expect(scopedMigration).toContain("module_id || '.' || replace(registry.entry_id, '-', '_')");
+    expect(scopedMigration).toContain("ARRAY['view']::TEXT[] || registry.actions");
     for (const entry of registryEntries) {
       expect(
         scopedMigration,
@@ -517,41 +511,36 @@ describe("module registry", () => {
     );
     for (const permission of new Set(crossLinkPermissions)) {
       if (generatedPermissions.has(permission)) continue;
-      expect(migrationSql, `Missing seeded permission: ${permission}`).toContain(`'${permission}'`);
+      expect(
+        registryEntries.some((entry) =>
+          [...entry.permissions.viewCodes, ...entry.permissions.actionCodes].includes(permission),
+        ),
+        `Cross-link points to an unregistered permission: ${permission}`,
+      ).toBe(true);
     }
+    expect(migrationSql).toContain("JOIN canonical_role_scopes scope");
+    expect(scopedMigration).toContain("SELECT role.company_id, role.id, permission.id");
+    expect(scopedMigration).toContain("scoped_view.id");
   });
 
-  it("uses the supplied narrow view scopes for new role templates", () => {
+  it("keeps role templates on their intended canonical view tree", () => {
     const idsFor = (moduleId: string) =>
       registryEntries.filter((entry) => entry.moduleId === moduleId).map((entry) => entry.id);
     const allIds = registryEntries.map((entry) => entry.id);
-    const allowedEntries: Record<string, string[]> = {
+    const expectedEntries: Record<string, string[]> = {
       Owner: allIds,
       "Sales Representative": [
         "pos",
-        "crm",
-        "crm-leads",
-        "crm-opportunities",
-        "crm-quotations",
-        "customers",
-        "crm-complaints",
+        "customer-relationship-management",
         "sales-orders",
         "delivery-management",
-        "pick-lists",
-        "dispatch",
-        "delivery",
-        "route-closures",
-        "driver-stock",
-        "pricing",
-        "price-lists",
-        "promotions",
-        "discount-approvals",
-        "sales-targets",
+        "receivables",
+        "pricing-and-discounts",
+        "sales-targets-and-commission",
         "sales-reports",
-        "item-master",
-        "accounts-receivable",
+        "inventory-master",
       ],
-      Cashier: ["pos", "accounts-receivable"],
+      Cashier: ["pos", "receivables"],
       "Sales Manager": [...idsFor("sales"), ...idsFor("inventory"), "financial-reporting"],
       Storekeeper: [...idsFor("inventory"), "purchase-requisitions"],
       "Procurement Officer": [...idsFor("inventory"), ...idsFor("procurement")],
@@ -563,29 +552,32 @@ describe("module registry", () => {
       ],
       "Finance Manager": allIds,
       "HR Officer": ["expenses", ...idsFor("hr")],
-      Employee: [],
+      Employee: ["employee-self-service"],
       Auditor: allIds,
     };
     const expectedModules: Record<string, string[]> = {
       Owner: ["sales", "inventory", "finance", "procurement", "hr", "platform"],
       "Sales Representative": ["sales", "inventory", "finance"],
       Cashier: ["sales", "finance"],
-      "Sales Manager": ["sales", "inventory", "finance"],
+      "Sales Manager": ["sales", "inventory", "finance", "procurement"],
       Storekeeper: ["inventory", "procurement"],
       "Procurement Officer": ["inventory", "procurement"],
       Accountant: ["sales", "inventory", "finance", "procurement"],
       "Finance Manager": ["sales", "inventory", "finance", "procurement", "hr", "platform"],
       "HR Officer": ["finance", "hr"],
-      Employee: [],
+      Employee: ["hr"],
       Auditor: ["sales", "inventory", "finance", "procurement", "hr", "platform"],
     };
 
-    for (const [role, ids] of Object.entries(allowedEntries)) {
+    for (const [role, ids] of Object.entries(expectedEntries)) {
       const permissions = ids.flatMap(
         (id) => registryEntries.find((entry) => entry.id === id)?.permissions.viewCodes ?? [],
       );
       const visible = visibleModulesForUser({ permissions } as never);
-      expect(visible.map((module) => module.id), role).toEqual(expectedModules[role]);
+      expect(
+        visible.map((module) => module.id),
+        role,
+      ).toEqual(expectedModules[role]);
       expect(
         visible.flatMap((module) => module.entries.map((entry) => entry.id)),
         `${role} visible sub-modules`,
@@ -593,292 +585,28 @@ describe("module registry", () => {
     }
 
     const migration = readFileSync(
-      resolve(process.cwd(), "backend/migrations/143_phase1_submodule_permissions.sql"),
+      resolve(process.cwd(), "backend/migrations/146_canonical_scope_permissions.sql"),
       "utf8",
     );
-    expect(migration).toContain("('Sales Representative', 'inventory', ARRAY['item-master'], FALSE)");
-    expect(migration).toContain("('Cashier', 'finance', ARRAY['accounts-receivable'], FALSE)");
-    expect(migration).toContain("('HR Officer', 'hr', NULL, TRUE)");
-    expect(migration).toContain("('Auditor', '*', NULL, TRUE)");
-    expect(migration).toContain("role.name = 'Owner'");
-    expect(migration).toContain("role.name = 'Finance Manager'");
+    expect(migration).toContain("JOIN canonical_role_scopes scope");
+    expect(migration).toContain("scope.role_description = role.description");
+    expect(migration).toContain(
+      "permission.code = registry.module_id || '.' || replace(registry.entry_id, '-', '_') || '.view'",
+    );
   });
-
-  it("preserves existing role navigation while migrating module-level grants", () => {
-    const rolePermissions: Record<string, string[]> = {
-      Owner: ["*"],
-      "Sales Representative": [
-        "sales.view",
-        "sales.create",
-        "sales.order.create",
-        "sales.invoice.create",
-        "sales.delivery.post",
-      ],
-      Cashier: ["sales.view", "sales.invoice.create", "sales.receipt.create"],
-      "Sales Manager": ["sales.view", "sales.order.approve", "sales.target.manage"],
-      Storekeeper: [
-        "inventory.view",
-        "inventory.adjust",
-        "inventory.material_requisition.create",
-        "inventory.material_requisition.approve",
-        "procurement.view",
-        "finance.ap.view",
-      ],
-      "Procurement Officer": [
-        "procurement.view",
-        "procurement.create",
-        "procurement.approve",
-        "procurement.rfq.manage",
-        "inventory.material_requisition.create",
-        "inventory.material_requisition.approve",
-        "finance.ap.view",
-        "finance.ap.create",
-      ],
-      Accountant: [
-        "finance.view",
-        "finance.ap.view",
-        "finance.ap.create",
-        "sales.view",
-        "reports.view",
-      ],
-      "Finance Manager": [
-        "finance.view",
-        "finance.ap.view",
-        "finance.ap.create",
-        "finance.ap.approve",
-        "sales.view",
-        "reports.view",
-      ],
-      "HR Officer": ["hr.view", "hr.recruitment.manage"],
-      Employee: ["hr.self.view"],
-      Auditor: [
-        "sales.view",
-        "inventory.view",
-        "finance.view",
-        "finance.ap.view",
-        "procurement.view",
-        "hr.view",
-        "audit.view",
-        "master_data.view",
-        "users.view",
-        "foundation.view",
-      ],
-    };
-    const expectedModules: Record<string, string[]> = {
-      Owner: ["sales", "inventory", "finance", "procurement", "hr", "platform"],
-      "Sales Representative": ["sales"],
-      Cashier: ["sales"],
-      "Sales Manager": ["sales"],
-      Storekeeper: ["inventory", "finance", "procurement"],
-      "Procurement Officer": ["finance", "procurement"],
-      Accountant: ["sales", "inventory", "finance", "procurement", "hr"],
-      "Finance Manager": ["sales", "inventory", "finance", "procurement", "hr"],
-      "HR Officer": ["hr"],
-      Employee: [],
-      Auditor: ["sales", "inventory", "finance", "procurement", "hr", "platform"],
-    };
-    const salesView = [
-      "sales-dashboard",
-      "pos",
-      "crm",
-      "crm-leads",
-      "crm-opportunities",
-      "crm-quotations",
-      "customers",
-      "crm-complaints",
-      "sales-orders",
-      "invoices",
-      "delivery-management",
-      "pick-lists",
-      "dispatch",
-      "delivery",
-      "route-closures",
-      "driver-stock",
-      "sales-returns",
-      "pricing",
-      "price-lists",
-      "promotions",
-      "discount-approvals",
-      "sales-targets",
-      "sales-reports",
-    ];
-    const inventoryView = [
-      "item-master",
-      "stock-receiving",
-      "goods-received",
-      "receiving-inspection",
-      "landed-costs",
-      "stock-transfers",
-      "stock-taking",
-      "stock-sheets",
-      "stock-counts",
-      "stock-adjustments",
-      "expiry-lots",
-      "lots-expiry",
-      "quarantine",
-      "replenishment",
-      "reorder-alerts",
-      "replenishment-suggestions",
-      "valuation",
-      "inventory-returns",
-      "material-requisitions",
-      "material-issues",
-      "material-returns",
-      "inventory-reports",
-      "stock-analysis",
-      "stock-movements",
-    ];
-    const financeView = [
-      "general-ledger",
-      "chart-of-accounts",
-      "journals",
-      "opening-balances",
-      "period-close",
-      "branch-dimensions",
-      "accounts-receivable",
-      "accounts-payable",
-      "supplier-bills",
-      "supplier-payments",
-      "withholding-tax",
-      "supplier-credit-notes",
-      "cash-bank",
-      "bank-accounts",
-      "cash-book",
-      "petty-cash",
-      "cheques",
-      "bank-transfers",
-      "bank-reconciliation",
-      "budget-forecasting",
-      "fixed-assets",
-      "assets",
-      "depreciation",
-      "asset-disposals",
-      "tax",
-      "vat",
-      "withholding-tax-management",
-      "etims",
-      "tax-calendar",
-      "expenses",
-      "payroll-accounting",
-      "financial-reporting",
-      "multi-currency",
-    ];
-    const accountsPayableView = [
-      "accounts-payable",
-      "supplier-bills",
-      "supplier-payments",
-      "withholding-tax",
-      "supplier-credit-notes",
-    ];
-    const procurementView = [
-      "suppliers",
-      "purchase-requisitions",
-      "rfq",
-      "purchase-orders",
-      "purchase-order-amendments",
-      "procurement-approvals",
-      "contracts-tenders",
-      "contracts",
-      "tenders",
-      "cost-allocation",
-      "procurement-reports",
-    ];
-    const hrView = [
-      "organization-structure",
-      "employees",
-      "recruitment",
-      "attendance-time",
-      "leave",
-      "payroll",
-      "performance",
-      "training-development",
-      "discipline-compliance",
-      "benefits-claims",
-      "hr-reports",
-    ];
-    const platformView = [
-      "approvals-inbox",
-      "documents",
-      "master-data",
-      "users",
-      "audit-logs",
-      "integrations",
-      "etims-integration",
-      "mpesa-integration",
-      "notifications-integration",
-      "import",
-      "settings",
-    ];
-    const expectedEntries: Record<string, Record<string, string[]>> = {
-      Owner: {
-        sales: salesView,
-        inventory: inventoryView,
-        finance: financeView,
-        procurement: procurementView,
-        hr: hrView,
-        platform: platformView,
-      },
-      "Sales Representative": { sales: salesView },
-      Cashier: { sales: salesView },
-      "Sales Manager": { sales: salesView },
-      Storekeeper: {
-        inventory: inventoryView,
-        finance: accountsPayableView,
-        procurement: procurementView,
-      },
-      "Procurement Officer": { finance: accountsPayableView, procurement: procurementView },
-      Accountant: {
-        sales: salesView,
-        inventory: ["inventory-reports"],
-        finance: financeView,
-        procurement: ["procurement-reports"],
-        hr: ["hr-reports"],
-      },
-      "Finance Manager": {
-        sales: salesView,
-        inventory: ["inventory-reports"],
-        finance: financeView,
-        procurement: ["procurement-reports"],
-        hr: ["hr-reports"],
-      },
-      "HR Officer": { hr: hrView },
-      Employee: {},
-      Auditor: {
-        sales: salesView,
-        inventory: inventoryView,
-        finance: financeView,
-        procurement: procurementView,
-        hr: hrView,
-        platform: platformView,
-      },
-    };
-
-    for (const [role, permissions] of Object.entries(rolePermissions)) {
-      const entriesPreviouslyVisible = permissions.includes("*")
-        ? registryEntries
-        : registryEntries.filter((entry) =>
-            expectedEntries[role]?.[entry.moduleId]?.includes(entry.id),
-          );
-      const granted = permissions.includes("*")
-        ? entriesPreviouslyVisible.flatMap((entry) => [
-            ...entry.permissions.viewCodes,
-            ...entry.permissions.actionCodes,
-          ])
-        : [
-            ...entriesPreviouslyVisible.flatMap((entry) => entry.permissions.viewCodes),
-            ...permissions.filter((permission) => !permission.endsWith(".view")),
-          ];
-      const moduleIds = visibleModulesForUser({ permissions: granted } as never).map(
-        (module) => module.id,
-      );
-      expect(moduleIds, role).toEqual(expectedModules[role]);
-      const tree = Object.fromEntries(
-        visibleModulesForUser({ permissions: granted } as never).map((module) => [
-          module.id,
-          module.entries.map((entry) => entry.id),
-        ]),
-      );
-      expect(tree, `${role} registry tree`).toEqual(expectedEntries[role]);
-    }
+  it("maps legacy view grants without inventing action grants", () => {
+    const migration = readFileSync(
+      resolve(process.cwd(), "backend/migrations/146_canonical_scope_permissions.sql"),
+      "utf8",
+    );
+    expect(migration).toContain("previous.code = ANY(registry.legacy_scoped_codes)");
+    expect(migration).toContain("previous.code = registry.legacy_module_code");
+    expect(migration).toContain("scoped_view.id");
+    expect(migration).toContain("'procurement.view'");
+    expect(migration).not.toContain(
+      "('inventory', 'inventory-master', ARRAY['create'], ARRAY['procurement.view']",
+    );
+    expect(migration).not.toContain("|| '.approve'");
+    expect(migration).not.toMatch(/\bDELETE\s+FROM\s+erp_role_permissions/i);
   });
 });

@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Bell, Search, LogOut, ChevronRight, CircleHelp } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,13 @@ import {
 } from "@/lib/rbac";
 import { useRouterState } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/AppSidebar";
-import { moduleRegistry, registryEntries, systemNavigation } from "@/config/modules";
+import {
+  legacyRouteRedirects,
+  moduleRegistry,
+  moduleNavigationItems,
+  registryEntries,
+  systemNavigation,
+} from "@/config/modules";
 import {
   CommandDialog,
   CommandEmpty,
@@ -24,6 +30,16 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 export const Route = createFileRoute("/_app")({
+  beforeLoad: ({ location }) => {
+    const target = legacyRouteRedirects[location.pathname];
+    if (!target) return;
+    const sourceUrl = new URL(location.href, "http://router.local");
+    const targetUrl = new URL(target, sourceUrl.origin);
+    sourceUrl.searchParams.forEach((value, key) => {
+      if (!targetUrl.searchParams.has(key)) targetUrl.searchParams.set(key, value);
+    });
+    throw redirect({ href: `${targetUrl.pathname}${targetUrl.search}` });
+  },
   component: AppLayout,
 });
 
@@ -31,8 +47,12 @@ function workspaceForPath(path: string) {
   if (path.startsWith("/my-work")) return "hr";
   return (
     registryEntries
-      .filter((entry) => path === entry.route || path.startsWith(`${entry.route}/`))
-      .sort((left, right) => right.route.length - left.route.length)[0]?.moduleId ?? "overview"
+      .filter((entry) => {
+        const route = entry.route.split("?")[0];
+        return path === route || path.startsWith(`${route}/`);
+      })
+      .sort((left, right) => right.route.split("?")[0].length - left.route.split("?")[0].length)[0]
+      ?.moduleId ?? "overview"
   );
 }
 
@@ -91,8 +111,8 @@ function AppLayout() {
     );
   }
 
-  if (user && !canAccessPath(user, path)) {
-    const required = requiredPermissionsForPath(path);
+  if (user && !canAccessPath(user, url)) {
+    const required = requiredPermissionsForPath(url);
     return (
       <main className="grid min-h-screen place-items-center bg-background p-6">
         <section role="alert" className="max-w-lg space-y-3 rounded-xl border bg-card p-6">
@@ -232,35 +252,38 @@ function AppLayout() {
           </CommandGroup>
           {moduleRegistry.map((module) => (
             <CommandGroup key={module.id} heading={module.title}>
-              {module.entries
-                .filter((entry) => canSeeModuleEntry(user, entry))
-                .map((entry) => (
-                  <CommandItem
-                    key={entry.id}
-                    value={`${module.title} ${entry.title}`}
-                    onSelect={() => {
-                      setCommandOpen(false);
-                      navigate({ to: entry.route as never });
-                    }}
-                  >
-                    <entry.icon className="h-4 w-4" />
-                    {entry.title}
-                  </CommandItem>
-                ))}
-              {module.crossLinks
-                ?.filter((link) => canAccessPath(user, link.route))
-                .map((link) => (
-                  <CommandItem
-                    key={link.id}
-                    value={`${module.title} ${link.title}`}
-                    onSelect={() => {
-                      setCommandOpen(false);
-                      navigate({ to: link.route as never });
-                    }}
-                  >
-                    {link.title} (link)
-                  </CommandItem>
-                ))}
+              {moduleNavigationItems(module).map((item) => {
+                if (item.kind === "entry" && canSeeModuleEntry(user, item.entry)) {
+                  return (
+                    <CommandItem
+                      key={item.entry.id}
+                      value={`${module.title} ${item.entry.title}`}
+                      onSelect={() => {
+                        setCommandOpen(false);
+                        navigate({ to: item.entry.route as never });
+                      }}
+                    >
+                      <item.entry.icon className="h-4 w-4" />
+                      {item.entry.title}
+                    </CommandItem>
+                  );
+                }
+                if (item.kind === "crossLink" && canAccessPath(user, item.link.route)) {
+                  return (
+                    <CommandItem
+                      key={item.link.id}
+                      value={`${module.title} ${item.link.title}`}
+                      onSelect={() => {
+                        setCommandOpen(false);
+                        navigate({ to: item.link.route as never });
+                      }}
+                    >
+                      {item.link.title} (link)
+                    </CommandItem>
+                  );
+                }
+                return null;
+              })}
             </CommandGroup>
           ))}
         </CommandList>

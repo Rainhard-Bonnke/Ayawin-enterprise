@@ -4,6 +4,8 @@
 
 See the [Ayawin ERP module catalogue and document register](docs/AYAWIN-ERP-MODULE-CATALOG.md) for the requested sales, inventory, finance, procurement and HR submodules, their required business documents, and the controls each workflow needs. The [Kenya ERP readiness audit](backend/docs/KENYA-ERP-MODULE-READINESS.md) tracks implemented workflows and current gaps.
 
+The authoritative sidebar tree and document catalogue are in [docs/SCOPE.md](docs/SCOPE.md). Current per-sub-module implementation status and verification evidence are in [docs/STATUS.md](docs/STATUS.md). A registry entry is not a completion claim; unbuilt screens display the standard “Not built yet” state.
+
 ## What runs where
 
 - Frontend: Vite app at `http://localhost:5173`
@@ -72,7 +74,7 @@ Default seed login:
 
 ## ERP API (Module 1 — Foundation & Auth)
 
-New production API under `/api/v1` with JWT access + refresh tokens, RBAC, MFA (TOTP), multi-company/branch, currencies, audit trail, and system settings.
+Versioned ERP API under `/api/v1` with JWT access + refresh tokens, RBAC, MFA (TOTP), multi-company/branch, currencies, audit trail, and system settings. This description is not a claim that every business workflow is production-ready; see [docs/STATUS.md](docs/STATUS.md).
 
 - **OpenAPI docs:** `http://localhost:4000/api/docs`
 - **Module guide:** [backend/docs/MODULE-01-FOUNDATION.md](backend/docs/MODULE-01-FOUNDATION.md)
