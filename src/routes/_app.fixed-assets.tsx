@@ -21,6 +21,8 @@ import { useUrlSearchParam } from "@/lib/urlSearchState";
 import { exportWorkbook } from "@/lib/excel";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useValidatedUrlSearchParam } from "@/lib/urlSearchState";
+import { FixedAssetsPage } from "@/features/assets/page";
 
 function monthlyDepreciation(asset: {
   acquisition_cost: number | string;
@@ -34,9 +36,14 @@ function monthlyDepreciation(asset: {
 }
 
 export const Route = createFileRoute("/_app/fixed-assets")({
-  component: FixedAssetsOverviewPage,
+  component: FixedAssetsRoutePage,
   head: () => ({ meta: [{ title: "Fixed Assets - Ayawin Stock Solution" }] }),
 });
+
+function FixedAssetsRoutePage() {
+  const [tab] = useValidatedUrlSearchParam("tab", ["overview", "register"], "overview");
+  return tab === "register" ? <FixedAssetsPage /> : <FixedAssetsOverviewPage />;
+}
 
 function FixedAssetsOverviewPage() {
   const { token } = useAuth();

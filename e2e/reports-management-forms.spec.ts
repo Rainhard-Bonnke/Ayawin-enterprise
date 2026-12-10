@@ -31,26 +31,28 @@ test("sales target and commission forms validate and persist with RHF/Zod", asyn
   await page.getByLabel("Email or username").fill(user.email);
   await page.getByLabel("Password").fill("uat-password");
   await page.getByRole("button", { name: "Sign In" }).click();
-  await page.goto("/reports");
-  await expect(page.getByRole("heading", { name: "Reports & Analytics" })).toBeVisible();
+  await page.goto("/sales-targets");
+  await expect(page.getByRole("heading", { name: /Sales Targets and Commission/i })).toBeVisible();
 
   const forms = page.locator("form");
   const targetForm = forms.nth(0);
   await targetForm.getByRole("combobox").selectOption("rep-1");
-  await targetForm.locator('input[type="number"]').fill("0.00");
-  await targetForm.getByRole("button", { name: "Save target for selected period" }).click();
+  await targetForm.getByLabel("Period start").fill("2026-11-01");
+  await targetForm.getByLabel("Period end").fill("2026-11-30");
+  await targetForm.getByLabel("Target amount (KES)").fill("0.00");
+  await targetForm.getByRole("button", { name: "Save target" }).click();
   await expect(page.getByText("Target must be greater than zero.")).toBeVisible();
   expect(created).toHaveLength(0);
-  await targetForm.locator('input[type="number"]').fill("10000.00");
-  await targetForm.getByRole("button", { name: "Save target for selected period" }).click();
+  await targetForm.getByLabel("Target amount (KES)").fill("10000.00");
+  await targetForm.getByRole("button", { name: "Save target" }).click();
   await expect(page.getByText("Sales target saved")).toBeVisible();
 
-  const commissionForm = forms.filter({ hasText: "Plan code" });
+  const commissionForm = forms.nth(1);
   await commissionForm.locator("input").nth(0).fill("STANDARD");
   await commissionForm.locator("input").nth(1).fill("Standard plan");
-  await commissionForm.locator('input[type="number"]').fill("2.5");
+  await commissionForm.getByLabel("Rate %").fill("2.5");
   await commissionForm.locator('input[type="date"]').nth(0).fill("2026-11-01");
-  await commissionForm.getByRole("button", { name: "Save commission plan" }).click();
+  await commissionForm.getByRole("button", { name: "Save plan" }).click();
   await expect(page.getByText("Commission plan saved")).toBeVisible();
   expect(created.map((entry) => entry.path)).toEqual(["/crm/sales-targets", "/crm/commission-plans"]);
   expect(created.every((entry) => entry.idempotencyKey)).toBe(true);

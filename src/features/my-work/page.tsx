@@ -216,14 +216,14 @@ export function MyWorkPage() {
               <Card>
                 <CardContent className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
                   <div className="space-y-1.5">
-                    <Label>Leave type</Label>
+                    <Label htmlFor="leave-type">Leave type</Label>
                     <Select
                       value={leaveForm.leave_type_id}
                       onValueChange={(value) =>
                         setLeaveForm((form) => ({ ...form, leave_type_id: value }))
                       }
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="leave-type">
                         <SelectValue placeholder="Select leave type" />
                       </SelectTrigger>
                       <SelectContent>
@@ -236,8 +236,9 @@ export function MyWorkPage() {
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>From</Label>
+                    <Label htmlFor="leave-start-date">From</Label>
                     <Input
+                      id="leave-start-date"
                       type="date"
                       value={leaveForm.start_date}
                       onChange={(event) =>
@@ -246,8 +247,9 @@ export function MyWorkPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label>To</Label>
+                    <Label htmlFor="leave-end-date">To</Label>
                     <Input
+                      id="leave-end-date"
                       type="date"
                       value={leaveForm.end_date}
                       onChange={(event) =>
@@ -256,8 +258,9 @@ export function MyWorkPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Days requested</Label>
+                    <Label htmlFor="leave-days-requested">Days requested</Label>
                     <Input
+                      id="leave-days-requested"
                       type="number"
                       min="0.5"
                       step="0.5"
@@ -268,8 +271,9 @@ export function MyWorkPage() {
                     />
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label>Reason</Label>
+                    <Label htmlFor="leave-reason">Reason</Label>
                     <Input
+                      id="leave-reason"
                       maxLength={1000}
                       value={leaveForm.reason}
                       onChange={(event) =>
@@ -382,11 +386,11 @@ export function MyWorkPage() {
                 <CardContent className="space-y-4 p-4">
                   <h2 className="font-semibold">Submit a claim</h2>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <div className="space-y-1.5"><Label>Claim date</Label><Input type="date" value={claimForm.claim_date} onChange={(event) => setClaimForm({ ...claimForm, claim_date: event.target.value })} /></div>
-                    <div className="space-y-1.5"><Label>Category</Label><Input value={claimForm.category} onChange={(event) => setClaimForm({ ...claimForm, category: event.target.value })} required /></div>
-                    <div className="space-y-1.5"><Label>Description</Label><Input maxLength={1000} value={claimForm.description} onChange={(event) => setClaimForm({ ...claimForm, description: event.target.value })} required /></div>
-                    <div className="space-y-1.5"><Label>Amount</Label><Input type="number" min="0.01" step="0.01" value={claimForm.total_amount} onChange={(event) => setClaimForm({ ...claimForm, total_amount: event.target.value })} required /></div>
-                    <div className="space-y-1.5"><Label>Currency</Label><Input minLength={3} maxLength={3} value={claimForm.currency_code} onChange={(event) => setClaimForm({ ...claimForm, currency_code: event.target.value.toUpperCase() })} required /></div>
+                    <div className="space-y-1.5"><Label htmlFor="claim-date">Claim date</Label><Input id="claim-date" type="date" value={claimForm.claim_date} onChange={(event) => setClaimForm({ ...claimForm, claim_date: event.target.value })} /></div>
+                    <div className="space-y-1.5"><Label htmlFor="claim-category">Category</Label><Input id="claim-category" value={claimForm.category} onChange={(event) => setClaimForm({ ...claimForm, category: event.target.value })} required /></div>
+                    <div className="space-y-1.5"><Label htmlFor="claim-description">Description</Label><Input id="claim-description" maxLength={1000} value={claimForm.description} onChange={(event) => setClaimForm({ ...claimForm, description: event.target.value })} required /></div>
+                    <div className="space-y-1.5"><Label htmlFor="claim-amount">Amount</Label><Input id="claim-amount" type="number" min="0.01" step="0.01" value={claimForm.total_amount} onChange={(event) => setClaimForm({ ...claimForm, total_amount: event.target.value })} required /></div>
+                    <div className="space-y-1.5"><Label htmlFor="claim-currency">Currency</Label><Input id="claim-currency" minLength={3} maxLength={3} value={claimForm.currency_code} onChange={(event) => setClaimForm({ ...claimForm, currency_code: event.target.value.toUpperCase() })} required /></div>
                     <div className="flex items-end"><Button disabled={submittingClaim || !claimForm.description.trim() || !claimForm.total_amount} onClick={() => void submitSelfClaim()}>{submittingClaim ? "Submitting..." : "Submit claim"}</Button></div>
                   </div>
                   <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Date</th><th className="p-2">Description</th><th className="p-2">Amount</th><th className="p-2">Status</th><th className="p-2">Payment reference</th></tr></thead><tbody>{selfClaims.length ? selfClaims.map((claim) => <tr key={String(claim.id)} className="border-b"><td className="p-2">{String(claim.claim_date || "").slice(0, 10)}</td><td className="p-2">{String(claim.description || "")}</td><td className="p-2">{String(claim.currency_code || "KES")} {String(claim.total_amount || "0")}</td><td className="p-2"><StatusBadge status={String(claim.status || "submitted")} /></td><td className="p-2">{String(claim.payment_reference || "—")}</td></tr>) : <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">No claims submitted.</td></tr>}</tbody></table></div>
@@ -397,8 +401,8 @@ export function MyWorkPage() {
                 <CardContent className="space-y-4 p-4">
                   <h2 className="font-semibold">Request a profile change</h2>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <div className="space-y-1.5"><Label>Field</Label><Select value={profileChangeForm.field_name} onValueChange={(field_name) => setProfileChangeForm({ ...profileChangeForm, field_name })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="phone">Phone</SelectItem><SelectItem value="email">Email</SelectItem><SelectItem value="department">Department</SelectItem><SelectItem value="job_title">Job title</SelectItem></SelectContent></Select></div>
-                    <div className="space-y-1.5"><Label>Requested value</Label><Input value={profileChangeForm.new_value} onChange={(event) => setProfileChangeForm({ ...profileChangeForm, new_value: event.target.value })} required /></div>
+                    <div className="space-y-1.5"><Label htmlFor="profile-change-field">Field</Label><Select value={profileChangeForm.field_name} onValueChange={(field_name) => setProfileChangeForm({ ...profileChangeForm, field_name })}><SelectTrigger id="profile-change-field"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="phone">Phone</SelectItem><SelectItem value="email">Email</SelectItem><SelectItem value="department">Department</SelectItem><SelectItem value="job_title">Job title</SelectItem></SelectContent></Select></div>
+                    <div className="space-y-1.5"><Label htmlFor="profile-change-value">Requested value</Label><Input id="profile-change-value" value={profileChangeForm.new_value} onChange={(event) => setProfileChangeForm({ ...profileChangeForm, new_value: event.target.value })} required /></div>
                     <div className="flex items-end"><Button disabled={submittingProfileChange || !profileChangeForm.new_value.trim()} onClick={() => void submitSelfProfileChange()}>{submittingProfileChange ? "Submitting..." : "Submit change"}</Button></div>
                   </div>
                   <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Field</th><th className="p-2">Current value</th><th className="p-2">Requested value</th><th className="p-2">Status</th><th className="p-2">Decision note</th></tr></thead><tbody>{selfProfileChanges.length ? selfProfileChanges.map((request) => <tr key={String(request.id)} className="border-b"><td className="p-2">{String(request.field_name || "")}</td><td className="p-2">{String(request.old_value ?? "—")}</td><td className="p-2">{String(request.new_value ?? "—")}</td><td className="p-2"><StatusBadge status={String(request.status || "pending")} /></td><td className="p-2">{String(request.decision_note || "—")}</td></tr>) : <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">No profile change requests.</td></tr>}</tbody></table></div>

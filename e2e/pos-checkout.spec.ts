@@ -12,8 +12,8 @@ function accessToken(role: string, permissions: string[]) {
   return `test.${payload}.signature`;
 }
 
-test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo) => {
-  const token = accessToken("POS Operator", [
+test("Cashier completes a stock-aware cash sale", async ({ page }, testInfo) => {
+  const token = accessToken("Cashier", [
     "sales.order.create",
     "sales.delivery.post",
     "sales.invoice.create",
@@ -21,6 +21,7 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo
   ]);
   const calls: string[] = [];
   let delivered = false;
+  let refreshAttempts = 0;
 
   await page.route("**/*", async (route) => {
     const request = route.request();
@@ -33,11 +34,16 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo
     if (path === "/auth/csrf") {
       await route.fulfill({ json: { csrf_token: "uat-csrf-token" } });
     } else if (path === "/auth/refresh" && method === "POST") {
-      await route.fulfill({ status: 401, json: { error: "No refresh session" } });
+      refreshAttempts += 1;
+      if (refreshAttempts === 1) {
+        await route.fulfill({ status: 401, json: { error: "No refresh session" } });
+      } else {
+        await route.fulfill({ json: { access_token: token, csrf_token: "uat-csrf-token" } });
+      }
     } else if (path === "/auth/login" && method === "POST") {
       await route.fulfill({ json: { access_token: token, csrf_token: "uat-csrf-token", user: {
         id: "uat-pos-operator", email: "pos.operator@example.test", username: "pos.operator",
-        role_name: "POS Operator", permissions: withRegistryPermissions("POS Operator", ["sales.order.create", "sales.delivery.post", "sales.invoice.create", "sales.receipt.create"]),
+        role_name: "Cashier", permissions: withRegistryPermissions("Cashier", ["sales.order.create", "sales.delivery.post", "sales.invoice.create", "sales.receipt.create"]),
       } } });
     } else if (path === "/auth/me") {
       await route.fulfill({
@@ -45,8 +51,8 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo
           id: "uat-pos-operator",
           email: "pos.operator@example.test",
           username: "pos.operator",
-          role_name: "POS Operator",
-          permissions: withRegistryPermissions("POS Operator", [
+          role_name: "Cashier",
+          permissions: withRegistryPermissions("Cashier", [
             "sales.order.create",
             "sales.delivery.post",
             "sales.invoice.create",
@@ -112,6 +118,8 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo
   await page.getByLabel("Email or username").fill("pos.operator@example.test");
   await page.getByLabel("Password").fill("uat-password");
   await page.getByRole("button", { name: "Sign In" }).click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await page.goto("/pos");
 
   await expect(page.getByRole("heading", { name: "Fast checkout" }), `API calls: ${calls.join(" | ")}`).toBeVisible({ timeout: 15000 });
   await page.getByLabel("Customer").selectOption("customer-1");

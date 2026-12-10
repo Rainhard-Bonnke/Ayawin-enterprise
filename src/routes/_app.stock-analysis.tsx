@@ -26,7 +26,9 @@ import { useAuth } from "@/lib/auth";
 import { KES } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { EMPTY_ARRAY, useList } from "@/lib/queryHooks";
-import { useUrlSearchParam } from "@/lib/urlSearchState";
+import { useUrlSearchParam, useValidatedUrlSearchParam } from "@/lib/urlSearchState";
+import { MaterialRequisitionsPage } from "@/features/material-requisitions/page";
+import { MaterialIssuesPage } from "@/routes/_app.material-issues";
 
 export const Route = createFileRoute("/_app/stock-analysis")({
   component: StockAnalysisPage,
@@ -54,6 +56,17 @@ type AnalysisRow = {
 type AnalysisWarehouse = { id: string; name: string; is_active?: boolean };
 
 function StockAnalysisPage() {
+  const [tab] = useValidatedUrlSearchParam(
+    "tab",
+    ["analysis", "material-requisitions", "material-issues"],
+    "analysis",
+  );
+  if (tab === "material-requisitions") return <MaterialRequisitionsPage />;
+  if (tab === "material-issues") return <MaterialIssuesPage />;
+  return <StockAnalysisReportPage />;
+}
+
+function StockAnalysisReportPage() {
   const { token } = useAuth();
   const [days, setDays] = useState(30);
   const [warehouseId, setWarehouseId] = useUrlSearchParam("warehouse", "all");

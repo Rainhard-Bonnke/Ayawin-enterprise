@@ -66,8 +66,9 @@ test("Storekeeper creates and submits an internal material requisition", async (
   await page.getByLabel("Password").fill("uat-password");
   await page.getByRole("button", { name: "Sign In" }).click();
   await page.getByRole("button", { name: "Inventory" }).click();
-  await expect(page.getByRole("link", { name: "Material Requisitions" })).toBeVisible();
-  await page.getByRole("link", { name: "Material Requisitions" }).click();
+  await expect(page.getByRole("link", { name: "Inventory Reports" })).toBeVisible();
+  await page.getByRole("link", { name: "Inventory Reports" }).click();
+  await page.goto("/stock-analysis?tab=material-requisitions");
   await expect(page.getByRole("heading", { name: "Material requisitions" })).toBeVisible();
   await expect(page.getByText(/No material requisitions yet/)).toBeVisible();
   await page.getByRole("button", { name: "New requisition" }).click();

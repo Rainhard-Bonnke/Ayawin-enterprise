@@ -79,30 +79,34 @@ export function Phase2PlatformControls() {
             <CardContent className="space-y-3">
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
-                  <Label>Code</Label>
+                  <Label htmlFor="grade-code">Code</Label>
                   <Input
+                    id="grade-code"
                     value={grade.code}
                     onChange={(e) => setGrade({ ...grade, code: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Name</Label>
+                  <Label htmlFor="grade-name">Name</Label>
                   <Input
+                    id="grade-name"
                     value={grade.name}
                     onChange={(e) => setGrade({ ...grade, name: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Minimum salary</Label>
+                  <Label htmlFor="grade-minimum-salary">Minimum salary</Label>
                   <Input
+                    id="grade-minimum-salary"
                     type="number"
                     value={grade.minimum_salary}
                     onChange={(e) => setGrade({ ...grade, minimum_salary: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Maximum salary</Label>
+                  <Label htmlFor="grade-maximum-salary">Maximum salary</Label>
                   <Input
+                    id="grade-maximum-salary"
                     type="number"
                     value={grade.maximum_salary}
                     onChange={(e) => setGrade({ ...grade, maximum_salary: e.target.value })}
@@ -142,15 +146,17 @@ export function Phase2PlatformControls() {
             <CardContent className="space-y-3">
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
-                  <Label>Code</Label>
+                  <Label htmlFor="cost-centre-code">Code</Label>
                   <Input
+                    id="cost-centre-code"
                     value={costCentre.code}
                     onChange={(e) => setCostCentre({ ...costCentre, code: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Name</Label>
+                  <Label htmlFor="cost-centre-name">Name</Label>
                   <Input
+                    id="cost-centre-name"
                     value={costCentre.name}
                     onChange={(e) => setCostCentre({ ...costCentre, name: e.target.value })}
                   />
@@ -191,22 +197,25 @@ export function Phase2PlatformControls() {
             <CardContent className="space-y-3">
               <div className="grid gap-2 sm:grid-cols-3">
                 <div>
-                  <Label>Import type</Label>
+                  <Label htmlFor="import-type">Import type</Label>
                   <Input
+                    id="import-type"
                     value={importJob.import_type}
                     onChange={(e) => setImportJob({ ...importJob, import_type: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Status</Label>
+                  <Label htmlFor="import-status">Status</Label>
                   <Input
+                    id="import-status"
                     value={importJob.status}
                     onChange={(e) => setImportJob({ ...importJob, status: e.target.value })}
                   />
                 </div>
                 <div>
-                  <Label>Row count</Label>
+                  <Label htmlFor="import-row-count">Row count</Label>
                   <Input
+                    id="import-row-count"
                     type="number"
                     value={importJob.row_count}
                     onChange={(e) => setImportJob({ ...importJob, row_count: e.target.value })}

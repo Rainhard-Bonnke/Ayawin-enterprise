@@ -12,12 +12,19 @@ import { toast } from "sonner";
 import { queryKeys } from "@/lib/queryKeys";
 import { useList } from "@/lib/queryHooks";
 import { useUrlSearchParam } from "@/lib/urlSearchState";
+import { useValidatedUrlSearchParam } from "@/lib/urlSearchState";
+import { InventoryPage } from "@/features/inventory/page";
 
 export const Route = createFileRoute("/_app/inventory-master")({
-  component: InventoryMasterPage,
+  component: InventoryMasterRoutePage,
   head: () => ({ meta: [{ title: "Inventory Master - Ayawin Stock Solution" }] }),
 });
 const EMPTY_ITEMS: ReturnType<typeof normalizeMasterItem>[] = [];
+
+function InventoryMasterRoutePage() {
+  const [tab] = useValidatedUrlSearchParam("tab", ["items", "overview"], "items");
+  return tab === "overview" ? <InventoryPage /> : <InventoryMasterPage />;
+}
 
 function InventoryMasterPage() {
   const { token, user } = useAuth();

@@ -53,7 +53,7 @@ type IssueLine = {
   uom_code?: string;
 };
 
-function MaterialIssuesPage() {
+export function MaterialIssuesPage() {
   const { token } = useAuth();
   const registerQuery = useList(
     queryKeys.inventory.materialIssues(),

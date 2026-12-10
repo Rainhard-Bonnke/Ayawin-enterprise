@@ -220,7 +220,7 @@
   }
   .anchor-workspace[data-workspace="procurement"],
   body[data-erp-workspace="procurement"] {
-    --workspace-accent: #a36b15;
+    --workspace-accent: #9b6413;
     --workspace-highlight: #e4b748;
   }
   .anchor-workspace[data-workspace="inventory"],

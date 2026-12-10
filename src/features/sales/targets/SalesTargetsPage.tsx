@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/PageHeader";
 import {
   Table,
   TableBody,
@@ -118,6 +119,10 @@ export function SalesTargetsPage() {
 
   return (
     <div className="space-y-4">
+      <PageHeader
+        title="Sales Targets and Commission"
+        description="Set sales goals, manage commission plans, and review achievement."
+      />
       {canManage && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>

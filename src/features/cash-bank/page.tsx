@@ -22,6 +22,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { cashBankAccountSchema, type CashBankAccountFormValues } from "./schemas";
 import { CashBookPanel } from "./components/CashBookPanel";
+import { useValidatedUrlSearchParam } from "@/lib/urlSearchState";
+import { BankReconciliationPage } from "@/features/bank-reconciliation/page";
 
 
 
@@ -34,6 +36,11 @@ const formatMoney = (value: number, currency = "KES") =>
   }).format(Number(value || 0));
 
 export function CashBankPage() {
+  const [tab] = useValidatedUrlSearchParam("tab", ["accounts", "reconciliation"], "accounts");
+  return tab === "reconciliation" ? <BankReconciliationPage /> : <CashBankOverviewPage />;
+}
+
+function CashBankOverviewPage() {
   const { token } = useAuth();
   const [cashBookAccountId, setCashBookAccountId] = useState("all");
   const [cashBookStart, setCashBookStart] = useState(() => {
