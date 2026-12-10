@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
+import { Route as AppSplatRouteImport } from './routes/_app.$'
 import { Route as AppAccountingRouteImport } from './routes/_app.accounting'
 import { Route as AppAccountsPayableRouteImport } from './routes/_app.accounts-payable'
 import { Route as AppAccountsReceivableRouteImport } from './routes/_app.accounts-receivable'
@@ -20,7 +21,6 @@ import { Route as AppAuditLogsRouteImport } from './routes/_app.audit-logs'
 import { Route as AppBankReconciliationRouteImport } from './routes/_app.bank-reconciliation'
 import { Route as AppBudgetForecastingRouteImport } from './routes/_app.budget-forecasting'
 import { Route as AppCashBankRouteImport } from './routes/_app.cash-bank'
-import { Route as AppCrmRouteImport } from './routes/_app.crm'
 import { Route as AppCustomerCreditNotesRouteImport } from './routes/_app.customer-credit-notes'
 import { Route as AppCustomersRouteImport } from './routes/_app.customers'
 import { Route as AppDeliveryRouteImport } from './routes/_app.delivery'
@@ -52,6 +52,7 @@ import { Route as AppReorderAlertsRouteImport } from './routes/_app.reorder-aler
 import { Route as AppReportsRouteImport } from './routes/_app.reports'
 import { Route as AppRouteClosuresRouteImport } from './routes/_app.route-closures'
 import { Route as AppSalesRouteImport } from './routes/_app.sales'
+import { Route as AppSalesTargetsRouteImport } from './routes/_app.sales-targets'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
 import { Route as AppStockAdjustmentsRouteImport } from './routes/_app.stock-adjustments'
 import { Route as AppStockAnalysisRouteImport } from './routes/_app.stock-analysis'
@@ -61,6 +62,12 @@ import { Route as AppSuppliersRouteImport } from './routes/_app.suppliers'
 import { Route as AppTaxManagementRouteImport } from './routes/_app.tax-management'
 import { Route as AppTransfersRouteImport } from './routes/_app.transfers'
 import { Route as AppUsersRouteImport } from './routes/_app.users'
+import { Route as AppHrRecruitmentRouteImport } from './routes/_app.hr.recruitment'
+import { Route as AppPlatformApprovalsRouteImport } from './routes/_app.platform.approvals'
+import { Route as AppProcurementRfqRouteImport } from './routes/_app.procurement.rfq'
+import { Route as AppSalesPricingRouteImport } from './routes/_app.sales.pricing'
+import { Route as AppSalesCrmLeadsRouteImport } from './routes/_app.sales.crm.leads'
+import { Route as AppSalesPricingPromotionsRouteImport } from './routes/_app.sales.pricing.promotions'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -74,6 +81,11 @@ const LoginRoute = LoginRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSplatRoute = AppSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountingRoute = AppAccountingRouteImport.update({
@@ -114,11 +126,6 @@ const AppBudgetForecastingRoute = AppBudgetForecastingRouteImport.update({
 const AppCashBankRoute = AppCashBankRouteImport.update({
   id: '/cash-bank',
   path: '/cash-bank',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppCrmRoute = AppCrmRouteImport.update({
-  id: '/crm',
-  path: '/crm',
   getParentRoute: () => AppRoute,
 } as any)
 const AppCustomerCreditNotesRoute = AppCustomerCreditNotesRouteImport.update({
@@ -276,6 +283,11 @@ const AppSalesRoute = AppSalesRouteImport.update({
   path: '/sales',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSalesTargetsRoute = AppSalesTargetsRouteImport.update({
+  id: '/sales-targets',
+  path: '/sales-targets',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -321,10 +333,42 @@ const AppUsersRoute = AppUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AppRoute,
 } as any)
+const AppHrRecruitmentRoute = AppHrRecruitmentRouteImport.update({
+  id: '/recruitment',
+  path: '/recruitment',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppPlatformApprovalsRoute = AppPlatformApprovalsRouteImport.update({
+  id: '/platform/approvals',
+  path: '/platform/approvals',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProcurementRfqRoute = AppProcurementRfqRouteImport.update({
+  id: '/rfq',
+  path: '/rfq',
+  getParentRoute: () => AppProcurementRoute,
+} as any)
+const AppSalesPricingRoute = AppSalesPricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => AppSalesRoute,
+} as any)
+const AppSalesCrmLeadsRoute = AppSalesCrmLeadsRouteImport.update({
+  id: '/crm/leads',
+  path: '/crm/leads',
+  getParentRoute: () => AppSalesRoute,
+} as any)
+const AppSalesPricingPromotionsRoute =
+  AppSalesPricingPromotionsRouteImport.update({
+    id: '/promotions',
+    path: '/promotions',
+    getParentRoute: () => AppSalesPricingRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
+  '/$': typeof AppSplatRoute
   '/accounting': typeof AppAccountingRoute
   '/accounts-payable': typeof AppAccountsPayableRoute
   '/accounts-receivable': typeof AppAccountsReceivableRoute
@@ -333,7 +377,6 @@ export interface FileRoutesByFullPath {
   '/bank-reconciliation': typeof AppBankReconciliationRoute
   '/budget-forecasting': typeof AppBudgetForecastingRoute
   '/cash-bank': typeof AppCashBankRoute
-  '/crm': typeof AppCrmRoute
   '/customer-credit-notes': typeof AppCustomerCreditNotesRoute
   '/customers': typeof AppCustomersRoute
   '/delivery': typeof AppDeliveryRoute
@@ -343,7 +386,7 @@ export interface FileRoutesByFullPath {
   '/financial-reporting': typeof AppFinancialReportingRoute
   '/fixed-assets': typeof AppFixedAssetsRoute
   '/goods-received': typeof AppGoodsReceivedRoute
-  '/hr': typeof AppHrRoute
+  '/hr': typeof AppHrRouteWithChildren
   '/inventory': typeof AppInventoryRoute
   '/inventory-lots': typeof AppInventoryLotsRoute
   '/inventory-master': typeof AppInventoryMasterRoute
@@ -358,13 +401,14 @@ export interface FileRoutesByFullPath {
   '/my-work': typeof AppMyWorkRoute
   '/payroll': typeof AppPayrollRoute
   '/pos': typeof AppPosRoute
-  '/procurement': typeof AppProcurementRoute
+  '/procurement': typeof AppProcurementRouteWithChildren
   '/purchase-requisitions': typeof AppPurchaseRequisitionsRoute
   '/quarantine': typeof AppQuarantineRoute
   '/reorder-alerts': typeof AppReorderAlertsRoute
   '/reports': typeof AppReportsRoute
   '/route-closures': typeof AppRouteClosuresRoute
-  '/sales': typeof AppSalesRoute
+  '/sales': typeof AppSalesRouteWithChildren
+  '/sales-targets': typeof AppSalesTargetsRoute
   '/settings': typeof AppSettingsRoute
   '/stock-adjustments': typeof AppStockAdjustmentsRoute
   '/stock-analysis': typeof AppStockAnalysisRoute
@@ -374,9 +418,16 @@ export interface FileRoutesByFullPath {
   '/tax-management': typeof AppTaxManagementRoute
   '/transfers': typeof AppTransfersRoute
   '/users': typeof AppUsersRoute
+  '/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/procurement/rfq': typeof AppProcurementRfqRoute
+  '/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
+  '/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/$': typeof AppSplatRoute
   '/accounting': typeof AppAccountingRoute
   '/accounts-payable': typeof AppAccountsPayableRoute
   '/accounts-receivable': typeof AppAccountsReceivableRoute
@@ -385,7 +436,6 @@ export interface FileRoutesByTo {
   '/bank-reconciliation': typeof AppBankReconciliationRoute
   '/budget-forecasting': typeof AppBudgetForecastingRoute
   '/cash-bank': typeof AppCashBankRoute
-  '/crm': typeof AppCrmRoute
   '/customer-credit-notes': typeof AppCustomerCreditNotesRoute
   '/customers': typeof AppCustomersRoute
   '/delivery': typeof AppDeliveryRoute
@@ -395,7 +445,7 @@ export interface FileRoutesByTo {
   '/financial-reporting': typeof AppFinancialReportingRoute
   '/fixed-assets': typeof AppFixedAssetsRoute
   '/goods-received': typeof AppGoodsReceivedRoute
-  '/hr': typeof AppHrRoute
+  '/hr': typeof AppHrRouteWithChildren
   '/inventory': typeof AppInventoryRoute
   '/inventory-lots': typeof AppInventoryLotsRoute
   '/inventory-master': typeof AppInventoryMasterRoute
@@ -410,13 +460,14 @@ export interface FileRoutesByTo {
   '/my-work': typeof AppMyWorkRoute
   '/payroll': typeof AppPayrollRoute
   '/pos': typeof AppPosRoute
-  '/procurement': typeof AppProcurementRoute
+  '/procurement': typeof AppProcurementRouteWithChildren
   '/purchase-requisitions': typeof AppPurchaseRequisitionsRoute
   '/quarantine': typeof AppQuarantineRoute
   '/reorder-alerts': typeof AppReorderAlertsRoute
   '/reports': typeof AppReportsRoute
   '/route-closures': typeof AppRouteClosuresRoute
-  '/sales': typeof AppSalesRoute
+  '/sales': typeof AppSalesRouteWithChildren
+  '/sales-targets': typeof AppSalesTargetsRoute
   '/settings': typeof AppSettingsRoute
   '/stock-adjustments': typeof AppStockAdjustmentsRoute
   '/stock-analysis': typeof AppStockAnalysisRoute
@@ -427,11 +478,18 @@ export interface FileRoutesByTo {
   '/transfers': typeof AppTransfersRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
+  '/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/procurement/rfq': typeof AppProcurementRfqRoute
+  '/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
+  '/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
+  '/_app/$': typeof AppSplatRoute
   '/_app/accounting': typeof AppAccountingRoute
   '/_app/accounts-payable': typeof AppAccountsPayableRoute
   '/_app/accounts-receivable': typeof AppAccountsReceivableRoute
@@ -440,7 +498,6 @@ export interface FileRoutesById {
   '/_app/bank-reconciliation': typeof AppBankReconciliationRoute
   '/_app/budget-forecasting': typeof AppBudgetForecastingRoute
   '/_app/cash-bank': typeof AppCashBankRoute
-  '/_app/crm': typeof AppCrmRoute
   '/_app/customer-credit-notes': typeof AppCustomerCreditNotesRoute
   '/_app/customers': typeof AppCustomersRoute
   '/_app/delivery': typeof AppDeliveryRoute
@@ -450,7 +507,7 @@ export interface FileRoutesById {
   '/_app/financial-reporting': typeof AppFinancialReportingRoute
   '/_app/fixed-assets': typeof AppFixedAssetsRoute
   '/_app/goods-received': typeof AppGoodsReceivedRoute
-  '/_app/hr': typeof AppHrRoute
+  '/_app/hr': typeof AppHrRouteWithChildren
   '/_app/inventory': typeof AppInventoryRoute
   '/_app/inventory-lots': typeof AppInventoryLotsRoute
   '/_app/inventory-master': typeof AppInventoryMasterRoute
@@ -465,13 +522,14 @@ export interface FileRoutesById {
   '/_app/my-work': typeof AppMyWorkRoute
   '/_app/payroll': typeof AppPayrollRoute
   '/_app/pos': typeof AppPosRoute
-  '/_app/procurement': typeof AppProcurementRoute
+  '/_app/procurement': typeof AppProcurementRouteWithChildren
   '/_app/purchase-requisitions': typeof AppPurchaseRequisitionsRoute
   '/_app/quarantine': typeof AppQuarantineRoute
   '/_app/reorder-alerts': typeof AppReorderAlertsRoute
   '/_app/reports': typeof AppReportsRoute
   '/_app/route-closures': typeof AppRouteClosuresRoute
-  '/_app/sales': typeof AppSalesRoute
+  '/_app/sales': typeof AppSalesRouteWithChildren
+  '/_app/sales-targets': typeof AppSalesTargetsRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/stock-adjustments': typeof AppStockAdjustmentsRoute
   '/_app/stock-analysis': typeof AppStockAnalysisRoute
@@ -482,12 +540,19 @@ export interface FileRoutesById {
   '/_app/transfers': typeof AppTransfersRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/_app/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/_app/procurement/rfq': typeof AppProcurementRfqRoute
+  '/_app/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/_app/sales/crm/leads': typeof AppSalesCrmLeadsRoute
+  '/_app/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/login'
+    | '/$'
     | '/accounting'
     | '/accounts-payable'
     | '/accounts-receivable'
@@ -496,7 +561,6 @@ export interface FileRouteTypes {
     | '/bank-reconciliation'
     | '/budget-forecasting'
     | '/cash-bank'
-    | '/crm'
     | '/customer-credit-notes'
     | '/customers'
     | '/delivery'
@@ -528,6 +592,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/route-closures'
     | '/sales'
+    | '/sales-targets'
     | '/settings'
     | '/stock-adjustments'
     | '/stock-analysis'
@@ -537,9 +602,16 @@ export interface FileRouteTypes {
     | '/tax-management'
     | '/transfers'
     | '/users'
+    | '/hr/recruitment'
+    | '/platform/approvals'
+    | '/procurement/rfq'
+    | '/sales/pricing'
+    | '/sales/crm/leads'
+    | '/sales/pricing/promotions'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
+    | '/$'
     | '/accounting'
     | '/accounts-payable'
     | '/accounts-receivable'
@@ -548,7 +620,6 @@ export interface FileRouteTypes {
     | '/bank-reconciliation'
     | '/budget-forecasting'
     | '/cash-bank'
-    | '/crm'
     | '/customer-credit-notes'
     | '/customers'
     | '/delivery'
@@ -580,6 +651,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/route-closures'
     | '/sales'
+    | '/sales-targets'
     | '/settings'
     | '/stock-adjustments'
     | '/stock-analysis'
@@ -590,10 +662,17 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/'
+    | '/hr/recruitment'
+    | '/platform/approvals'
+    | '/procurement/rfq'
+    | '/sales/pricing'
+    | '/sales/crm/leads'
+    | '/sales/pricing/promotions'
   id:
     | '__root__'
     | '/_app'
     | '/login'
+    | '/_app/$'
     | '/_app/accounting'
     | '/_app/accounts-payable'
     | '/_app/accounts-receivable'
@@ -602,7 +681,6 @@ export interface FileRouteTypes {
     | '/_app/bank-reconciliation'
     | '/_app/budget-forecasting'
     | '/_app/cash-bank'
-    | '/_app/crm'
     | '/_app/customer-credit-notes'
     | '/_app/customers'
     | '/_app/delivery'
@@ -634,6 +712,7 @@ export interface FileRouteTypes {
     | '/_app/reports'
     | '/_app/route-closures'
     | '/_app/sales'
+    | '/_app/sales-targets'
     | '/_app/settings'
     | '/_app/stock-adjustments'
     | '/_app/stock-analysis'
@@ -644,6 +723,12 @@ export interface FileRouteTypes {
     | '/_app/transfers'
     | '/_app/users'
     | '/_app/'
+    | '/_app/hr/recruitment'
+    | '/_app/platform/approvals'
+    | '/_app/procurement/rfq'
+    | '/_app/sales/pricing'
+    | '/_app/sales/crm/leads'
+    | '/_app/sales/pricing/promotions'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -672,6 +757,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/$': {
+      id: '/_app/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/accounting': {
@@ -728,13 +820,6 @@ declare module '@tanstack/react-router' {
       path: '/cash-bank'
       fullPath: '/cash-bank'
       preLoaderRoute: typeof AppCashBankRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/crm': {
-      id: '/_app/crm'
-      path: '/crm'
-      fullPath: '/crm'
-      preLoaderRoute: typeof AppCrmRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/customer-credit-notes': {
@@ -954,6 +1039,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSalesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/sales-targets': {
+      id: '/_app/sales-targets'
+      path: '/sales-targets'
+      fullPath: '/sales-targets'
+      preLoaderRoute: typeof AppSalesTargetsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings': {
       id: '/_app/settings'
       path: '/settings'
@@ -1017,10 +1109,101 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppUsersRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/hr/recruitment': {
+      id: '/_app/hr/recruitment'
+      path: '/recruitment'
+      fullPath: '/hr/recruitment'
+      preLoaderRoute: typeof AppHrRecruitmentRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/platform/approvals': {
+      id: '/_app/platform/approvals'
+      path: '/platform/approvals'
+      fullPath: '/platform/approvals'
+      preLoaderRoute: typeof AppPlatformApprovalsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/procurement/rfq': {
+      id: '/_app/procurement/rfq'
+      path: '/rfq'
+      fullPath: '/procurement/rfq'
+      preLoaderRoute: typeof AppProcurementRfqRouteImport
+      parentRoute: typeof AppProcurementRoute
+    }
+    '/_app/sales/pricing': {
+      id: '/_app/sales/pricing'
+      path: '/pricing'
+      fullPath: '/sales/pricing'
+      preLoaderRoute: typeof AppSalesPricingRouteImport
+      parentRoute: typeof AppSalesRoute
+    }
+    '/_app/sales/crm/leads': {
+      id: '/_app/sales/crm/leads'
+      path: '/crm/leads'
+      fullPath: '/sales/crm/leads'
+      preLoaderRoute: typeof AppSalesCrmLeadsRouteImport
+      parentRoute: typeof AppSalesRoute
+    }
+    '/_app/sales/pricing/promotions': {
+      id: '/_app/sales/pricing/promotions'
+      path: '/promotions'
+      fullPath: '/sales/pricing/promotions'
+      preLoaderRoute: typeof AppSalesPricingPromotionsRouteImport
+      parentRoute: typeof AppSalesPricingRoute
+    }
   }
 }
 
+interface AppHrRouteChildren {
+  AppHrRecruitmentRoute: typeof AppHrRecruitmentRoute
+}
+
+const AppHrRouteChildren: AppHrRouteChildren = {
+  AppHrRecruitmentRoute: AppHrRecruitmentRoute,
+}
+
+const AppHrRouteWithChildren = AppHrRoute._addFileChildren(AppHrRouteChildren)
+
+interface AppProcurementRouteChildren {
+  AppProcurementRfqRoute: typeof AppProcurementRfqRoute
+}
+
+const AppProcurementRouteChildren: AppProcurementRouteChildren = {
+  AppProcurementRfqRoute: AppProcurementRfqRoute,
+}
+
+const AppProcurementRouteWithChildren = AppProcurementRoute._addFileChildren(
+  AppProcurementRouteChildren,
+)
+
+interface AppSalesPricingRouteChildren {
+  AppSalesPricingPromotionsRoute: typeof AppSalesPricingPromotionsRoute
+}
+
+const AppSalesPricingRouteChildren: AppSalesPricingRouteChildren = {
+  AppSalesPricingPromotionsRoute: AppSalesPricingPromotionsRoute,
+}
+
+const AppSalesPricingRouteWithChildren = AppSalesPricingRoute._addFileChildren(
+  AppSalesPricingRouteChildren,
+)
+
+interface AppSalesRouteChildren {
+  AppSalesPricingRoute: typeof AppSalesPricingRouteWithChildren
+  AppSalesCrmLeadsRoute: typeof AppSalesCrmLeadsRoute
+}
+
+const AppSalesRouteChildren: AppSalesRouteChildren = {
+  AppSalesPricingRoute: AppSalesPricingRouteWithChildren,
+  AppSalesCrmLeadsRoute: AppSalesCrmLeadsRoute,
+}
+
+const AppSalesRouteWithChildren = AppSalesRoute._addFileChildren(
+  AppSalesRouteChildren,
+)
+
 interface AppRouteChildren {
+  AppSplatRoute: typeof AppSplatRoute
   AppAccountingRoute: typeof AppAccountingRoute
   AppAccountsPayableRoute: typeof AppAccountsPayableRoute
   AppAccountsReceivableRoute: typeof AppAccountsReceivableRoute
@@ -1029,7 +1212,6 @@ interface AppRouteChildren {
   AppBankReconciliationRoute: typeof AppBankReconciliationRoute
   AppBudgetForecastingRoute: typeof AppBudgetForecastingRoute
   AppCashBankRoute: typeof AppCashBankRoute
-  AppCrmRoute: typeof AppCrmRoute
   AppCustomerCreditNotesRoute: typeof AppCustomerCreditNotesRoute
   AppCustomersRoute: typeof AppCustomersRoute
   AppDeliveryRoute: typeof AppDeliveryRoute
@@ -1039,7 +1221,7 @@ interface AppRouteChildren {
   AppFinancialReportingRoute: typeof AppFinancialReportingRoute
   AppFixedAssetsRoute: typeof AppFixedAssetsRoute
   AppGoodsReceivedRoute: typeof AppGoodsReceivedRoute
-  AppHrRoute: typeof AppHrRoute
+  AppHrRoute: typeof AppHrRouteWithChildren
   AppInventoryRoute: typeof AppInventoryRoute
   AppInventoryLotsRoute: typeof AppInventoryLotsRoute
   AppInventoryMasterRoute: typeof AppInventoryMasterRoute
@@ -1054,13 +1236,14 @@ interface AppRouteChildren {
   AppMyWorkRoute: typeof AppMyWorkRoute
   AppPayrollRoute: typeof AppPayrollRoute
   AppPosRoute: typeof AppPosRoute
-  AppProcurementRoute: typeof AppProcurementRoute
+  AppProcurementRoute: typeof AppProcurementRouteWithChildren
   AppPurchaseRequisitionsRoute: typeof AppPurchaseRequisitionsRoute
   AppQuarantineRoute: typeof AppQuarantineRoute
   AppReorderAlertsRoute: typeof AppReorderAlertsRoute
   AppReportsRoute: typeof AppReportsRoute
   AppRouteClosuresRoute: typeof AppRouteClosuresRoute
-  AppSalesRoute: typeof AppSalesRoute
+  AppSalesRoute: typeof AppSalesRouteWithChildren
+  AppSalesTargetsRoute: typeof AppSalesTargetsRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppStockAdjustmentsRoute: typeof AppStockAdjustmentsRoute
   AppStockAnalysisRoute: typeof AppStockAnalysisRoute
@@ -1071,9 +1254,11 @@ interface AppRouteChildren {
   AppTransfersRoute: typeof AppTransfersRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppPlatformApprovalsRoute: typeof AppPlatformApprovalsRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppSplatRoute: AppSplatRoute,
   AppAccountingRoute: AppAccountingRoute,
   AppAccountsPayableRoute: AppAccountsPayableRoute,
   AppAccountsReceivableRoute: AppAccountsReceivableRoute,
@@ -1082,7 +1267,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppBankReconciliationRoute: AppBankReconciliationRoute,
   AppBudgetForecastingRoute: AppBudgetForecastingRoute,
   AppCashBankRoute: AppCashBankRoute,
-  AppCrmRoute: AppCrmRoute,
   AppCustomerCreditNotesRoute: AppCustomerCreditNotesRoute,
   AppCustomersRoute: AppCustomersRoute,
   AppDeliveryRoute: AppDeliveryRoute,
@@ -1092,7 +1276,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppFinancialReportingRoute: AppFinancialReportingRoute,
   AppFixedAssetsRoute: AppFixedAssetsRoute,
   AppGoodsReceivedRoute: AppGoodsReceivedRoute,
-  AppHrRoute: AppHrRoute,
+  AppHrRoute: AppHrRouteWithChildren,
   AppInventoryRoute: AppInventoryRoute,
   AppInventoryLotsRoute: AppInventoryLotsRoute,
   AppInventoryMasterRoute: AppInventoryMasterRoute,
@@ -1107,13 +1291,14 @@ const AppRouteChildren: AppRouteChildren = {
   AppMyWorkRoute: AppMyWorkRoute,
   AppPayrollRoute: AppPayrollRoute,
   AppPosRoute: AppPosRoute,
-  AppProcurementRoute: AppProcurementRoute,
+  AppProcurementRoute: AppProcurementRouteWithChildren,
   AppPurchaseRequisitionsRoute: AppPurchaseRequisitionsRoute,
   AppQuarantineRoute: AppQuarantineRoute,
   AppReorderAlertsRoute: AppReorderAlertsRoute,
   AppReportsRoute: AppReportsRoute,
   AppRouteClosuresRoute: AppRouteClosuresRoute,
-  AppSalesRoute: AppSalesRoute,
+  AppSalesRoute: AppSalesRouteWithChildren,
+  AppSalesTargetsRoute: AppSalesTargetsRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppStockAdjustmentsRoute: AppStockAdjustmentsRoute,
   AppStockAnalysisRoute: AppStockAnalysisRoute,
@@ -1124,6 +1309,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTransfersRoute: AppTransfersRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
+  AppPlatformApprovalsRoute: AppPlatformApprovalsRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
@@ -1135,3 +1321,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getTestContext, getCustomerId, getItemId, pool } = require("./helpers");
 const sales = require("../../src/services/salesService");
+const { getApprovalRequestForDocument } = require("../../src/services/approvalWorkflowService");
 
 test("a tampered client price is rejected unless the creator has price override permission", async () => {
   const ctx = await getTestContext();
@@ -76,16 +77,38 @@ test("orders with above-limit discounts require approval by a different user", a
     warehouseId: ctx.warehouseId, requiredDate: new Date().toISOString().slice(0, 10),
     lines: [{ item_id: itemId, quantity: 1, discount_percent: 15 }] });
   assert.equal(order.discount_approval_status, "pending");
+  const approvalRequest = await getApprovalRequestForDocument({
+    companyId: ctx.companyId,
+    documentType: "sales.discount",
+    documentId: String(order.id),
+  });
+  assert.equal(approvalRequest.status, "pending");
   const confirmation = await sales.confirmSalesOrder({ companyId: ctx.companyId, userId: ctx.userId, orderId: order.id });
   assert.equal(confirmation.reason, "discount_approval_required");
   await assert.rejects(() => sales.approveSalesOrderDiscount({ companyId: ctx.companyId, userId: ctx.userId,
     orderId: order.id, reason: "Self approval must fail" }), /cannot approve their own/i);
+  const reviewerRole = await pool.query(
+    "SELECT id FROM erp_roles WHERE company_id=$1 AND name='Sales Manager' AND is_deleted=FALSE LIMIT 1",
+    [ctx.companyId]);
+  assert.ok(reviewerRole.rowCount, "Sales Manager role must exist for workflow approval");
   const reviewer = await pool.query(
-    "SELECT id FROM erp_users WHERE company_id=$1 AND is_deleted=FALSE AND id<>$2 ORDER BY created_at DESC LIMIT 1",
-    [ctx.companyId, ctx.userId]);
+    `INSERT INTO erp_users (company_id,default_branch_id,role_id,username,email,full_name,status,created_by)
+     SELECT $1,b.id,$2,'e2e-sales-approver','e2e-sales-approver@example.test','E2E Sales Approver','active',$3
+     FROM erp_branches b WHERE b.company_id=$1 AND b.code='HQ'
+     ON CONFLICT (company_id,email) DO UPDATE SET
+       role_id=EXCLUDED.role_id,status='active',is_deleted=FALSE,updated_at=NOW()
+     RETURNING id`,
+    [ctx.companyId, reviewerRole.rows[0].id, ctx.userId]);
   const approved = await sales.approveSalesOrderDiscount({ companyId: ctx.companyId, userId: reviewer.rows[0].id,
     orderId: order.id, reason: "Approved promotional discount" });
   assert.equal(approved.discount_approval_status, "approved");
+  const completedApproval = await getApprovalRequestForDocument({
+    companyId: ctx.companyId,
+    documentType: "sales.discount",
+    documentId: String(order.id),
+  });
+  assert.equal(completedApproval.status, "approved");
+  assert.equal(completedApproval.actions.length, 1);
   const audit = await pool.query(
     "SELECT 1 FROM erp_audit_log WHERE company_id=$1 AND entity_id=$2 AND action='sales_discount_approved'",
     [ctx.companyId, order.id]);

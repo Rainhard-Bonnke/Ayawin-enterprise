@@ -13,11 +13,14 @@ const mpesaStatements = require("../../services/mpesaStatementService");
 const mpesaB2c = require("../../services/mpesaB2cService");
 const { getOpsStatus } = require("../../services/opsStatusService");
 const {
-  DEFAULT_WORKFLOWS,
   listApprovalRequests,
-  createApprovalRequest,
+  listApprovalWorkflows,
+  persistApprovalRequest,
   getApprovalRequest,
   applyApprovalActionById,
+  ensureApprovalWorkflow,
+  createDelegation,
+  listApprovalDelegations,
 } = require("../../services/approvalWorkflowService");
 const {
   createDocumentAttachment,
@@ -26,10 +29,36 @@ const {
   ALLOWED_MIME_TYPES,
 } = require("../../services/documentAttachmentService");
 const { createOrgNode, listOrgHierarchy, buildOrgTree, validateHierarchy } = require("../../services/orgHierarchyService");
-const { createBranchDimension, summarizeBranchBalances, consolidateBranchBalances, createBranchJournalEntry } = require("../../services/branchDimensionService");
+const { createBranchDimension, listBranchDimensions, summarizeBranchBalances, consolidateBranchBalances, createBranchJournalEntry } = require("../../services/branchDimensionService");
 const { createReminder, listReminders, getDueReminders } = require("../../services/notificationReminderService");
 const { importOpeningBalance } = require("../../services/openingBalanceImportService");
 const { applyRlsScope, canAccessRecord } = require("../../services/rowLevelSecurityService");
+const { logAudit } = require("../../services/auditService");
+
+async function runAuditedMutation(req, entityType, action, mutate, auditRecord) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id', $1, true)", [String(req.user.company_id)]);
+    const result = await mutate(client);
+    const audit = auditRecord(result);
+    await logAudit({ companyId: req.user.company_id, userId: req.user.id, entityType,
+      entityId: audit.entityId, action, newValues: audit.newValues,
+      ipAddress: req.clientIp || null, userAgent: req.get("user-agent") || null, client });
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function mutationError(res, error, internalMessage) {
+  const databaseFailure = typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code);
+  return res.status(databaseFailure ? 500 : 400).json({ error: databaseFailure ? internalMessage : error.message });
+}
 
 const router = express.Router();
 router.post("/integrations/mpesa/callback", async (req, res) => {
@@ -66,7 +95,7 @@ router.get("/integrations/:provider/settings", requirePermission("foundation.vie
       has_secrets: false,
     });
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(500).json({ error: "Integration settings could not be loaded" });
   }
 });
 
@@ -80,7 +109,7 @@ router.post("/integrations/:provider/production-certification", requirePermissio
     });
     return res.status(201).json(certification);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });
 
@@ -112,7 +141,7 @@ router.put("/integrations/:provider/settings", requirePermission("foundation.edi
     });
     return res.json(settings);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });
 
@@ -125,7 +154,7 @@ router.post("/integrations/mpesa/rotate-callback-token", requirePermission("foun
     });
     return res.status(201).json(result);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });
 
@@ -138,7 +167,7 @@ router.post("/integrations/etims/initialize", requirePermission("foundation.edit
     });
     return res.json(result);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });
 
@@ -218,53 +247,117 @@ router.post("/webhooks/test", requirePermission("foundation.edit"), async (req, 
   return res.json(result);
 });
 
-router.get("/approvals/workflows", requirePermission("foundation.view"), (_req, res) => {
-  return res.json(Object.values(DEFAULT_WORKFLOWS));
+router.get("/approvals/workflows", requireAnyPermission("approvals.view", "foundation.view"), async (req, res) => {
+  try { return res.json(await listApprovalWorkflows(req.user.company_id)); }
+  catch (_error) { return res.status(500).json({ error: "Approval workflows could not be loaded" }); }
 });
 
-router.get("/approvals/requests", requirePermission("foundation.view"), (req, res) => {
-  return res.json(listApprovalRequests({ companyId: req.user.company_id }));
+router.put("/approvals/workflows/:documentType", requirePermission("foundation.edit"), async (req, res) => {
+  const { name, steps } = req.body || {};
+  if (!name || !Array.isArray(steps) || steps.length === 0) {
+    return res.status(400).json({ error: "name and at least one approval step are required" });
+  }
+  try {
+    const workflow = await runAuditedMutation(req, "approval_workflow", "updated", (client) =>
+      ensureApprovalWorkflow({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        name,
+        steps,
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { documentType: req.params.documentType, name, stepCount: steps.length } }));
+    return res.json(workflow);
+  } catch (error) {
+    return mutationError(res, error, "Approval workflow could not be saved");
+  }
 });
 
-router.post("/approvals/requests", requirePermission("foundation.edit"), (req, res) => {
-  const { documentType, documentId, amount, requestedBy } = req.body || {};
+router.get("/approvals/delegations", requirePermission("approvals.view"), async (req, res) => {
+  try {
+    return res.json(await listApprovalDelegations({ companyId: req.user.company_id, userId: req.user.id }));
+  } catch (_error) {
+    return res.status(500).json({ error: "Approval delegations could not be loaded" });
+  }
+});
+
+router.post("/approvals/delegations", requirePermission("approvals.create"), async (req, res) => {
+  const { toUserId, startsAt, endsAt, documentTypes } = req.body || {};
+  try {
+    const delegation = await runAuditedMutation(req, "approval_delegation", "created", (client) =>
+      createDelegation({
+        companyId: req.user.company_id,
+        fromUserId: req.user.id,
+        toUserId,
+        startsAt,
+        endsAt,
+        documentTypes: documentTypes || [],
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { toUserId: record.to_user_id, startsAt, endsAt, documentTypes: documentTypes || [] } }));
+    return res.status(201).json(delegation);
+  } catch (error) {
+    return mutationError(res, error, "Approval delegation could not be created");
+  }
+});
+
+router.get("/approvals/requests", requirePermission("approvals.view"), async (req, res) => {
+  try {
+    return res.json(await listApprovalRequests({
+      companyId: req.user.company_id,
+      actor: {
+        id: req.user.id,
+        role: req.user.role,
+        position: req.user.position,
+        email: req.user.email,
+      },
+      view: req.query.view || "all",
+    }));
+  }
+  catch (error) { return res.status(500).json({ error: "Approval requests could not be loaded" }); }
+});
+
+router.post("/approvals/requests", requirePermission("approvals.create"), async (req, res) => {
+  const { documentType, documentId, amount } = req.body || {};
   if (!documentType || !documentId) {
     return res.status(400).json({ error: "documentType and documentId are required" });
   }
 
   try {
-    const request = createApprovalRequest({
-      companyId: req.user.company_id,
-      documentType,
-      documentId,
-      requestedBy: requestedBy || req.user.id,
-      amount: Number(amount || 0),
-    });
+    const request = await runAuditedMutation(req, "approval_request", "created", (client) =>
+      persistApprovalRequest({
+        companyId: req.user.company_id,
+        documentType,
+        documentId,
+        requestedBy: req.user.id,
+        amount: Number(amount || 0),
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { documentType, documentId, status: record.status } }));
     return res.status(201).json(request);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });
 
-router.get("/approvals/requests/:id", requirePermission("foundation.view"), (req, res) => {
-  const request = getApprovalRequest(req.params.id, { companyId: req.user.company_id });
-  if (!request) return res.status(404).json({ error: "Approval request not found" });
-  return res.json(request);
+router.get("/approvals/requests/:id", requirePermission("approvals.view"), async (req, res) => {
+  try {
+    const request = await getApprovalRequest(req.params.id, { companyId: req.user.company_id });
+    if (!request) return res.status(404).json({ error: "Approval request not found" });
+    return res.json(request);
+  } catch (_error) { return res.status(500).json({ error: "Approval request could not be loaded" }); }
 });
 
-router.get("/documents/:documentType/:documentId/attachments", requirePermission("foundation.view"), (req, res) => {
+router.get("/documents/:documentType/:documentId/attachments", requirePermission("documents.view"), async (req, res) => {
   try {
-    return res.json(listDocumentAttachments({
+    return res.json(await listDocumentAttachments({
       companyId: req.user.company_id,
       documentType: req.params.documentType,
       documentId: req.params.documentId,
     }));
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Approval request could not be created");
   }
 });
 
-router.post("/documents/:documentType/:documentId/attachments", requirePermission("foundation.edit"), (req, res) => {
+router.post("/documents/:documentType/:documentId/attachments", requirePermission("documents.create"), async (req, res) => {
   const { fileName, contentType, byteSize, sha256, metadata, blob } = req.body || {};
   if (!fileName || !contentType || !blob) {
     return res.status(400).json({ error: "fileName, contentType, and blob are required" });
@@ -274,94 +367,160 @@ router.post("/documents/:documentType/:documentId/attachments", requirePermissio
   }
 
   try {
-    const attachment = createDocumentAttachment({
-      companyId: req.user.company_id,
-      documentType: req.params.documentType,
-      documentId: req.params.documentId,
-      fileName,
-      contentType,
-      byteSize: Number(byteSize ?? 0),
-      sha256,
-      uploadedBy: req.user.id,
-      metadata: metadata || {},
-      blob,
-    });
+    const attachment = await runAuditedMutation(req, "document_attachment", "uploaded", (client) =>
+      createDocumentAttachment({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        documentId: req.params.documentId,
+        fileName,
+        contentType,
+        byteSize: Number(byteSize ?? 0),
+        sha256,
+        uploadedBy: req.user.id,
+        metadata: metadata || {},
+        blob,
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { documentType: req.params.documentType, documentId: req.params.documentId, sha256: record.sha256 } }));
     return res.status(201).json(attachment);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Attachment could not be stored");
   }
 });
 
-router.get("/documents/:documentType/:documentId/attachments/:attachmentId", requirePermission("foundation.view"), (req, res) => {
-  const attachment = getDocumentAttachment({
-    companyId: req.user.company_id,
-    documentType: req.params.documentType,
-    documentId: req.params.documentId,
-    attachmentId: req.params.attachmentId,
-  });
-  if (!attachment) return res.status(404).json({ error: "Attachment not found" });
-  return res.json(attachment);
+router.delete("/documents/:documentType/:documentId/attachments/:attachmentId", requirePermission("documents.create"), async (req, res) => {
+  try {
+    const attachment = await runAuditedMutation(req, "document_attachment", "deleted", (client) =>
+      require("../../services/documentAttachmentService").softDeleteDocumentAttachment({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        documentId: req.params.documentId,
+        attachmentId: req.params.attachmentId,
+        deletedBy: req.user.id,
+      }, client),
+    (record) => ({ entityId: record?.id, newValues: { deleted: true } }));
+    if (!attachment) return res.status(404).json({ error: "Attachment not found" });
+    return res.json(attachment);
+  } catch (error) { return mutationError(res, error, "Attachment could not be deleted"); }
 });
 
-router.post("/approvals/requests/:id/actions", requirePermission("foundation.edit"), (req, res) => {
+router.post("/documents/:documentType/:documentId/attachments/:attachmentId/signed-url", requirePermission("documents.view"), async (req, res) => {
+  try {
+    const signed = await require("../../services/documentAttachmentService").getSignedAttachmentUrl({
+      companyId: req.user.company_id,
+      attachmentId: req.params.attachmentId,
+      ttlSeconds: req.body?.ttl_seconds,
+    });
+    return res.json(signed);
+  } catch (error) { return mutationError(res, error, "Signed URL could not be created"); }
+});
+
+router.get("/documents/:documentType/:documentId/attachments/:attachmentId", requirePermission("documents.view"), async (req, res) => {
+  try {
+    const attachment = await getDocumentAttachment({
+      companyId: req.user.company_id,
+      documentType: req.params.documentType,
+      documentId: req.params.documentId,
+      attachmentId: req.params.attachmentId,
+    });
+    if (!attachment) return res.status(404).json({ error: "Attachment not found" });
+    return res.json(attachment);
+  } catch (_error) { return res.status(500).json({ error: "Attachment could not be loaded" }); }
+});
+
+router.get("/documents/:documentType/:documentId/attachments/:attachmentId/download", requirePermission("documents.view"), async (req, res) => {
+  try {
+    const attachment = await getDocumentAttachment({
+      companyId: req.user.company_id,
+      documentType: req.params.documentType,
+      documentId: req.params.documentId,
+      attachmentId: req.params.attachmentId,
+    });
+    if (!attachment) return res.status(404).json({ error: "Attachment not found" });
+    if (!attachment.fileData) return res.status(410).json({ error: "Attachment binary is no longer available" });
+    res.setHeader("Content-Type", String(attachment.contentType));
+    res.setHeader("Content-Disposition", `attachment; filename="${String(attachment.fileName).replace(/["\r\n]/g, "_")}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.send(attachment.fileData);
+  } catch (_error) {
+    return res.status(500).json({ error: "Attachment could not be downloaded" });
+  }
+});
+
+router.post("/approvals/requests/:id/actions", requirePermission("approvals.approve"), async (req, res) => {
   const { action, comment } = req.body || {};
   if (!action) {
     return res.status(400).json({ error: "action is required" });
   }
 
   try {
-    const request = applyApprovalActionById(req.params.id, action, {
-      id: req.user.id,
-      role: req.user.role,
-      position: req.user.position,
-      email: req.user.email,
-    }, { comment, companyId: req.user.company_id });
+    const request = await runAuditedMutation(req, "approval_request", action, (client) =>
+      applyApprovalActionById(req.params.id, action, {
+        id: req.user.id,
+        role: req.user.role,
+        position: req.user.position,
+        email: req.user.email,
+      }, {
+        comment,
+        companyId: req.user.company_id,
+        delegateToUserId: req.body?.delegateToUserId,
+        startsAt: req.body?.startsAt,
+        endsAt: req.body?.endsAt,
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { status: record.status, currentStep: record.currentStep } }));
     return res.json(request);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Approval action could not be stored");
   }
 });
 
-router.get("/org-hierarchy", requirePermission("foundation.view"), (req, res) => {
-  return res.json({
-    companyId: req.user.company_id,
-    tree: buildOrgTree(req.user.company_id),
-    validation: validateHierarchy(req.user.company_id),
-  });
+router.get("/org-hierarchy", requirePermission("org.view"), async (req, res) => {
+  try {
+    return res.json({
+      companyId: req.user.company_id,
+      tree: await buildOrgTree(req.user.company_id),
+      validation: await validateHierarchy(req.user.company_id),
+    });
+  } catch (_error) { return res.status(500).json({ error: "Organization hierarchy could not be loaded" }); }
 });
 
-router.post("/org-hierarchy", requirePermission("foundation.edit"), (req, res) => {
+router.post("/org-hierarchy", requirePermission("org.manage"), async (req, res) => {
   try {
-    const node = createOrgNode({
-      companyId: req.user.company_id,
-      name: req.body?.name,
-      type: req.body?.type,
-      parentId: req.body?.parent_id || null,
-      branchId: req.body?.branch_id || null,
-      metadata: req.body?.metadata || {},
-    });
+    const node = await runAuditedMutation(req, "org_hierarchy_node", "created", (client) =>
+      createOrgNode({
+        companyId: req.user.company_id,
+        name: req.body?.name,
+        type: req.body?.type,
+        parentId: req.body?.parent_id || null,
+        branchId: req.body?.branch_id || null,
+        metadata: req.body?.metadata || {},
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { name: record.name, type: record.type, parentId: record.parentId } }));
     return res.status(201).json(node);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Organization hierarchy node could not be stored");
   }
 });
 
-router.get("/branch-dimensions", requirePermission("foundation.view"), (_req, res) => {
-  return res.json(Array.from(new Map()).size === 0 ? [] : []);
+router.get("/branch-dimensions", requirePermission("finance.view"), async (req, res) => {
+  try { return res.json(await listBranchDimensions(req.user.company_id)); }
+  catch (_error) { return res.status(500).json({ error: "Branch dimensions could not be loaded" }); }
 });
 
-router.post("/branch-dimensions", requirePermission("foundation.edit"), (req, res) => {
+router.post("/branch-dimensions", requirePermission("finance.branch.manage"), async (req, res) => {
   try {
-    const branch = createBranchDimension({
-      companyId: req.user.company_id,
-      branchId: req.body?.branch_id,
-      branchName: req.body?.branch_name,
-      currency: req.body?.currency || "KES",
-      allowedAccounts: req.body?.allowed_accounts || [],
-    });
+    const branch = await runAuditedMutation(req, "branch_dimension", "upserted", (client) =>
+      createBranchDimension({
+        companyId: req.user.company_id,
+        branchId: req.body?.branch_id,
+        branchName: req.body?.branch_name,
+        currency: req.body?.currency || "KES",
+        allowedAccounts: req.body?.allowed_accounts || [],
+      }, client),
+    (record) => ({ entityId: record.branchId, newValues: { branchName: record.branchName, currency: record.currency } }));
     return res.status(201).json(branch);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Branch dimension could not be stored");
   }
 });
 
@@ -374,30 +533,34 @@ router.post("/branch-dimensions/consolidate", requirePermission("finance.view"),
   }
 });
 
-router.get("/reminders", requirePermission("foundation.view"), (req, res) => {
-  return res.json(listReminders({ companyId: req.user.company_id, status: req.query?.status || null }));
+router.get("/reminders", requirePermission("notifications.view"), async (req, res) => {
+  try { return res.json(await listReminders({ companyId: req.user.company_id, status: req.query?.status || null })); }
+  catch (_error) { return res.status(500).json({ error: "Reminders could not be loaded" }); }
 });
 
-router.post("/reminders", requirePermission("foundation.edit"), (req, res) => {
+router.post("/reminders", requirePermission("notifications.create"), async (req, res) => {
   try {
-    const reminder = createReminder({
-      companyId: req.user.company_id,
-      entityType: req.body?.entity_type,
-      entityId: req.body?.entity_id,
-      recipient: req.body?.recipient,
-      dueAt: req.body?.due_at,
-      subject: req.body?.subject,
-      message: req.body?.message,
-      channel: req.body?.channel || "email",
-    });
+    const reminder = await runAuditedMutation(req, "notification_reminder", "created", (client) =>
+      createReminder({
+        companyId: req.user.company_id,
+        entityType: req.body?.entity_type,
+        entityId: req.body?.entity_id,
+        recipient: req.body?.recipient,
+        dueAt: req.body?.due_at,
+        subject: req.body?.subject,
+        message: req.body?.message,
+        channel: req.body?.channel || "email",
+      }, client),
+    (record) => ({ entityId: record.id, newValues: { entityType: record.entityType, entityId: record.entityId, dueAt: record.dueAt, channel: record.channel } }));
     return res.status(201).json(reminder);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return mutationError(res, error, "Reminder could not be stored");
   }
 });
 
-router.get("/reminders/due", requirePermission("foundation.view"), (req, res) => {
-  return res.json(getDueReminders({ companyId: req.user.company_id, now: req.query?.now || new Date().toISOString() }));
+router.get("/reminders/due", requirePermission("notifications.view"), async (req, res) => {
+  try { return res.json(await getDueReminders({ companyId: req.user.company_id, now: req.query?.now || new Date().toISOString() })); }
+  catch (_error) { return res.status(500).json({ error: "Due reminders could not be loaded" }); }
 });
 
 router.post("/opening-balances/import", requirePermission("finance.edit"), (req, res) => {
@@ -752,4 +915,49 @@ router.post("/jobs", requirePermission("foundation.edit"), async (req, res) => {
   return res.status(201).json(result.rows[0]);
 });
 
+// Phase 2 document PDF persistence and record listing endpoints
+router.get("/documents/:documentType/:documentId/pdf", requirePermission("documents.view"), async (req, res) => {
+  try {
+    const allowedTypes = new Set(["tax_invoice","customer_statement","credit_note","official_receipt","delivery_note","purchase_order","goods_received_note","payslip","journal_voucher","payment_voucher"]);
+    if (!allowedTypes.has(req.params.documentType)) return res.status(400).json({ error: "Document type is not supported" });
+    const engine = require("../../services/documentEngine");
+    const pdfBuffer = await engine.renderDocumentPdf({
+      company: { name: "Ayawin ERP", taxRegistrationNo: "", address: "" },
+      documentType: req.params.documentType,
+      title: req.params.documentType.replace(/_/g, " ").toUpperCase(),
+      number: `${req.params.documentType.toUpperCase()}-${req.params.documentId.slice(0, 8)}`,
+      status: "COPY",
+      lines: [],
+      totals: { subtotal: 0, tax: 0, total: 0 },
+      qrUrl: `${process.env.APP_BASE_URL || ""}/documents/verify/${req.params.documentId}`,
+    });
+    const record = await pool.withTenantTransaction(req.user.company_id, async (client) =>
+      engine.persistFinalDocument({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        documentId: req.params.documentId,
+        documentNumber: `${req.params.documentType.toUpperCase()}-${req.params.documentId.slice(0, 8)}`,
+        pdfBuffer,
+        createdBy: req.user.id,
+        status: "copy",
+        db: client,
+      }),
+    );
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${record.document_number}.pdf"`);
+    res.setHeader("X-Document-Sha256", record.sha256);
+    return res.send(record.buffer);
+  } catch (error) { return mutationError(res, error, "Document PDF could not be generated"); }
+});
+
+router.get("/documents", requirePermission("documents.view"), async (req, res) => {
+  try {
+    const records = await require("../../services/documentEngine").listDocumentRecords({
+      companyId: req.user.company_id,
+      documentType: req.query?.document_type || null,
+      documentId: req.query?.document_id || null,
+    });
+    return res.json(records);
+  } catch (error) { return mutationError(res, error, "Document records could not be loaded"); }
+});
 module.exports = router;

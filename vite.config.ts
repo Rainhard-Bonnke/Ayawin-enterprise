@@ -63,7 +63,7 @@ export default defineConfig(({ command, mode }) => {
       host: true,
       allowedHosts: true,
       watch: {
-        ignored: ["**/node_modules/**", "**/.output/**"],
+        ignored: ["**/node_modules/**", "**/.output/**", "**/src/routeTree.gen.ts"],
       },
       proxy: {
         "/api/v1": {

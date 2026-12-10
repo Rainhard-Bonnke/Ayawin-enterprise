@@ -169,7 +169,7 @@ export function DataTable<Row extends Record<string, unknown>>({
                 title="Choose columns"
               >
                 <Columns3 aria-hidden="true" />
-                <span>Columns</span>
+                <span className="text-foreground">Columns</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

@@ -1,6 +1,6 @@
 const express = require("express");
 const pool = require("../../db");
-const { authenticateErp, requirePermission } = require("../../middleware/erpAuth");
+const { authenticateErp, requirePermission, requireAnyPermission } = require("../../middleware/erpAuth");
 const procurement = require("../../services/procurementService");
 const procurementExpansion = require("../../services/procurementExpansionService");
 const accountsPayable = require("../../services/accountsPayableService");
@@ -97,7 +97,7 @@ router.post(
   },
 );
 
-router.get("/supplier-bills", requirePermission("procurement.view"), async (req, res) => {
+router.get("/supplier-bills", requirePermission("finance.ap.view"), async (req, res) => {
   const result = await pool.query(
     `SELECT b.*, v.vendor_code, v.name AS vendor_name,
             gr.grn_number, po.po_number,
@@ -136,7 +136,7 @@ router.get("/supplier-bills/tax-review", requirePermission("tax.view"), async (r
   return res.json(result.rows);
 });
 
-router.get("/supplier-bills/:id", requirePermission("procurement.view"), async (req, res) => {
+router.get("/supplier-bills/:id", requirePermission("finance.ap.view"), async (req, res) => {
   const bill = await pool.query(
     `SELECT b.*, v.vendor_code, v.name AS vendor_name, v.tax_id AS supplier_pin,
             GREATEST(b.total_amount - b.amount_paid, 0) AS balance_due
@@ -154,7 +154,7 @@ router.get("/supplier-bills/:id", requirePermission("procurement.view"), async (
   return res.json({ ...bill.rows[0], lines: lines.rows });
 });
 
-router.post("/supplier-bills", requirePermission("procurement.create"), async (req, res) => {
+router.post("/supplier-bills", requirePermission("finance.ap.create"), async (req, res) => {
   try {
     const bill = await accountsPayable.createBill({
       companyId: req.user.company_id,
@@ -201,7 +201,7 @@ router.post(
 
 router.post(
   "/supplier-bills/:id/post",
-  requirePermission("procurement.approve"),
+  requirePermission("finance.ap.approve"),
   async (req, res) => {
     try {
       const result = await accountsPayable.postBill({
@@ -216,7 +216,7 @@ router.post(
   },
 );
 
-router.get("/supplier-payments", requirePermission("procurement.view"), async (req, res) => {
+router.get("/supplier-payments", requirePermission("finance.ap.view"), async (req, res) => {
   const result = await pool.query(
     `SELECT p.*, v.name AS vendor_name, j.journal_no
      FROM erp_supplier_payments p JOIN erp_vendors v ON v.id = p.vendor_id
@@ -227,7 +227,7 @@ router.get("/supplier-payments", requirePermission("procurement.view"), async (r
   return res.json(result.rows);
 });
 
-router.post("/supplier-payments", requirePermission("procurement.create"), async (req, res) => {
+router.post("/supplier-payments", requirePermission("finance.ap.create"), async (req, res) => {
   try {
     const payment = await accountsPayable.createPayment({
       companyId: req.user.company_id,
@@ -248,7 +248,7 @@ router.post("/supplier-payments", requirePermission("procurement.create"), async
 
 router.post(
   "/supplier-payments/:id/post",
-  requirePermission("procurement.approve"),
+  requirePermission("finance.ap.approve"),
   async (req, res) => {
     try {
       const result = await accountsPayable.postPayment({
@@ -422,7 +422,7 @@ router.post(
   },
 );
 
-router.get("/goods-receipts", requirePermission("procurement.view"), async (req, res) => {
+router.get("/goods-receipts", requireAnyPermission("procurement.view", "finance.ap.view"), async (req, res) => {
   const result = await pool.query(
     `SELECT g.*, po.po_number, po.vendor_id, v.name AS vendor_name FROM erp_goods_receipts g
      JOIN erp_purchase_orders po ON po.id = g.purchase_order_id
@@ -433,7 +433,7 @@ router.get("/goods-receipts", requirePermission("procurement.view"), async (req,
   return res.json(result.rows);
 });
 
-router.get("/goods-receipts/:id", requirePermission("procurement.view"), async (req, res) => {
+router.get("/goods-receipts/:id", requireAnyPermission("procurement.view", "finance.ap.view"), async (req, res) => {
   const receipt = await pool.query(
     `SELECT gr.*, po.po_number, po.vendor_id, v.name AS vendor_name
      FROM erp_goods_receipts gr

@@ -1,6 +1,6 @@
 const express = require("express");
 const pool = require("../../db");
-const { authenticateErp, requirePermission, getClientIp } = require("../../middleware/erpAuth");
+const { authenticateErp, requirePermission, requireAnyPermission, getClientIp } = require("../../middleware/erpAuth");
 const { logAudit } = require("../../services/auditService");
 const { normalizeKraPin } = require("../../lib/kraPin");
 const { parsePagination, parseSort } = require("../../lib/queryHelper");
@@ -51,6 +51,7 @@ function createCrud(config) {
   const {
     table,
     permissionModule = "master_data",
+    viewPermissions = [`${permissionModule}.view`],
     codeField,
     searchFields = ["name"],
     sortFields = ["name", "created_at"],
@@ -60,7 +61,7 @@ function createCrud(config) {
 
   const r = express.Router();
 
-  r.get("/", requirePermission(`${permissionModule}.view`), async (req, res) => {
+  r.get("/", requireAnyPermission(...viewPermissions), async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const { page, limit, offset } = parsePagination(req.query, maxLimit);
     const { sort, order } = parseSort(req.query, sortFields, defaultSort);
@@ -296,6 +297,7 @@ router.use(
     table: "erp_payment_terms",
     codeField: "code",
     searchFields: ["code", "name"],
+    viewPermissions: ["master_data.view", "procurement.view"],
   }),
 );
 router.get("/tax-rates", requirePermission("master_data.view"), async (req, res) => {
@@ -479,6 +481,7 @@ router.use(
     table: "erp_vendors",
     codeField: "vendor_code",
     searchFields: ["vendor_code", "name", "email", "tax_id"],
+    viewPermissions: ["master_data.view", "finance.ap.view"],
   }),
 );
 router.use(
@@ -500,7 +503,7 @@ router.use(
 );
 
 // Chart of accounts — tree endpoint
-router.get("/chart-of-accounts", requirePermission("master_data.view"), async (req, res) => {
+router.get("/chart-of-accounts", requireAnyPermission("master_data.view", "finance.view", "finance.ap.view"), async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT * FROM erp_chart_of_accounts

@@ -41,3 +41,4 @@ backend/.env
 
 # Local database backups
 backend/backups/
+backend/storage/

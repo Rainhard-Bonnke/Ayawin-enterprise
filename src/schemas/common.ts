@@ -9,8 +9,8 @@ export const kenyanPhoneSchema = z
   .string()
   .trim()
   .regex(
-    /^(?:\+254|0)[17][0-9]{8}$/,
-    "Enter a Kenyan mobile number, for example 0712345678 or +254712345678",
+    /^(?:\+254|0)[1-9][0-9]{6,8}$/,
+    "Enter a Kenyan number with 7 to 9 national digits, for example 0712345678 or +254712345678",
   );
 
 export const moneyStringSchema = z

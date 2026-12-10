@@ -1,64 +1,52 @@
 const crypto = require("crypto");
+const pool = require("../db");
 
-const reminderRegistry = new Map();
-
-function createReminder({ companyId, entityType, entityId, recipient, dueAt, subject, message, channel = "email" }) {
-  if (!companyId || !entityType || !entityId || !recipient || !dueAt) {
-    throw new Error("companyId, entityType, entityId, recipient, and dueAt are required");
-  }
-
-  const reminder = {
-    id: crypto.randomUUID(),
-    companyId: String(companyId),
-    entityType: String(entityType),
-    entityId: String(entityId),
-    recipient: String(recipient),
-    dueAt: new Date(dueAt).toISOString(),
-    subject: String(subject || "Reminder"),
-    message: String(message || ""),
-    channel: String(channel).toLowerCase(),
-    status: "pending",
-    createdAt: new Date().toISOString(),
-  };
-
-  const key = `${reminder.companyId}:${reminder.entityType}:${reminder.entityId}`;
-  const current = reminderRegistry.get(key) || [];
-  current.push(reminder);
-  reminderRegistry.set(key, current);
-  return reminder;
+function mapReminder(row) {
+  if (!row) return null;
+  return { id: row.id, companyId: row.company_id, entityType: row.entity_type, entityId: row.entity_id,
+    recipient: row.recipient, dueAt: row.due_at, subject: row.subject, message: row.message,
+    channel: row.channel, status: row.status, createdAt: row.created_at };
 }
 
-function listReminders({ companyId, status = null } = {}) {
-  const entries = Array.from(reminderRegistry.values()).flat();
-  return entries.filter((reminder) => {
-    if (companyId && reminder.companyId !== String(companyId)) return false;
-    if (status && reminder.status !== String(status)) return false;
-    return true;
-  });
+async function createReminder({ companyId, entityType, entityId, recipient, dueAt, subject, message, channel = "email" }, db = pool) {
+  if (!companyId || !entityType || !entityId || !recipient || !dueAt) throw new Error("companyId, entityType, entityId, recipient, and dueAt are required");
+  const due = new Date(dueAt);
+  if (Number.isNaN(due.getTime())) throw new Error("dueAt must be a valid date");
+  const normalizedChannel = String(channel).toLowerCase();
+  if (!["email", "sms"].includes(normalizedChannel)) throw new Error("channel must be email or sms");
+  const result = await db.query(
+    `INSERT INTO erp_notification_reminders(id, company_id, entity_type, entity_id, recipient, due_at, subject, message, channel)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [crypto.randomUUID(), companyId, entityType, entityId, recipient, due.toISOString(), String(subject || "Reminder"), String(message || ""), normalizedChannel],
+  );
+  return mapReminder(result.rows[0]);
 }
 
-function getDueReminders({ companyId, now = new Date() } = {}) {
-  const current = new Date(now).getTime();
-  return listReminders({ companyId }).filter((reminder) => reminder.status === "pending" && new Date(reminder.dueAt).getTime() <= current);
+async function listReminders({ companyId, status = null } = {}, db = pool) {
+  if (!companyId) throw new Error("companyId is required to list reminders");
+  const result = await db.query(
+    "SELECT * FROM erp_notification_reminders WHERE company_id=$1 AND ($2::text IS NULL OR status=$2) ORDER BY due_at",
+    [companyId, status],
+  );
+  return result.rows.map(mapReminder);
 }
 
-function markReminderSent(reminderId) {
-  let found = null;
-  for (const entries of reminderRegistry.values()) {
-    const target = entries.find((reminder) => reminder.id === reminderId);
-    if (target) {
-      target.status = "sent";
-      found = target;
-      break;
-    }
-  }
-  return found;
+async function getDueReminders({ companyId, now = new Date() } = {}, db = pool) {
+  if (!companyId) throw new Error("companyId is required to list due reminders");
+  const result = await db.query(
+    "SELECT * FROM erp_notification_reminders WHERE company_id=$1 AND status='pending' AND due_at <= $2 ORDER BY due_at",
+    [companyId, new Date(now).toISOString()],
+  );
+  return result.rows.map(mapReminder);
 }
 
-module.exports = {
-  reminderRegistry,
-  createReminder,
-  listReminders,
-  getDueReminders,
-  markReminderSent,
-};
+async function markReminderSent(reminderId, { companyId } = {}, db = pool) {
+  if (!companyId) throw new Error("companyId is required to update a reminder");
+  const result = await db.query(
+    "UPDATE erp_notification_reminders SET status='sent' WHERE id=$1 AND company_id=$2 AND status='pending' RETURNING *",
+    [reminderId, companyId],
+  );
+  return mapReminder(result.rows[0]);
+}
+
+module.exports = { createReminder, listReminders, getDueReminders, markReminderSent };

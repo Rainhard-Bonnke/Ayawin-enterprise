@@ -1,3 +1,5 @@
+import type { IntegrationException } from "./api-types";
+
 const configuredApiBase = import.meta.env.VITE_API_BASE?.trim();
 if (import.meta.env.PROD && !configuredApiBase) {
   throw new Error("VITE_API_BASE must be configured for production.");
@@ -29,6 +31,7 @@ export type MasterVendor = {
   phone: string | null;
   credit_limit: number | string | null;
   tax_residency?: "resident" | "non_resident" | null;
+  payment_terms_id?: string | null;
 };
 
 export type ApiUser = {
@@ -48,8 +51,6 @@ export type IpWhitelistRule = {
   cidr: string;
   description?: string | null;
   user_id?: string | null;
-  role_id?: string | null;
-  user_name?: string | null;
   role_name?: string | null;
   created_at?: string | null;
 };
@@ -1838,12 +1839,12 @@ export const v1Api = {
     selfPayslips: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/hr/me/payslips", { signal }, token),
     employeeOnboarding: (token: string, employeeId: string, signal?: AbortSignal) =>
-      apiV1Fetch<Record<string, unknown>>(`/hr/employees/${employeeId}/onboarding`, { signal }, token),
-    updateEmployeeOnboarding: (
-      token: string,
-      employeeId: string,
-      body: Record<string, unknown>,
-    ) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/hr/employees/${employeeId}/onboarding`,
+        { signal },
+        token,
+      ),
+    updateEmployeeOnboarding: (token: string, employeeId: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         `/hr/employees/${employeeId}/onboarding`,
         {
@@ -1853,12 +1854,12 @@ export const v1Api = {
         token,
       ),
     employeeDocuments: (token: string, employeeId: string, signal?: AbortSignal) =>
-      apiV1Fetch<Record<string, unknown>[]>(`/hr/employees/${employeeId}/documents`, { signal }, token),
-    createEmployeeDocument: (
-      token: string,
-      employeeId: string,
-      body: Record<string, unknown>,
-    ) =>
+      apiV1Fetch<Record<string, unknown>[]>(
+        `/hr/employees/${employeeId}/documents`,
+        { signal },
+        token,
+      ),
+    createEmployeeDocument: (token: string, employeeId: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         `/hr/employees/${employeeId}/documents`,
         {
@@ -2297,36 +2298,6 @@ export const v1Api = {
         token,
       ),
   },
-  platform: {
-    integrationExceptions: (token: string, limit = 100, signal?: AbortSignal) =>
-      apiV1Fetch<{
-        exceptions: Array<{
-          id: string;
-          type: string;
-          source_id: string;
-          reference: string | null;
-          status: string;
-          attempt_count: number;
-          age_seconds: number;
-          last_error: string | null;
-          manually_retryable: boolean;
-        }>;
-      }>(`/platform/integrations/exceptions?limit=${limit}`, { signal }, token).then(
-        (result) => result.exceptions || [],
-      ),
-    retryEtimsEvent: (token: string, id: string) =>
-      apiV1Fetch<{ ok: boolean; event_id: string; status: string }>(
-        `/platform/integrations/etims/events/${encodeURIComponent(id)}/retry`,
-        { method: "POST", body: "{}" },
-        token,
-      ),
-    retryEtimsInvoice: (token: string, id: string) =>
-      apiV1Fetch<{ ok: boolean; invoice_id: string; status: string }>(
-        `/platform/integrations/etims/invoices/${encodeURIComponent(id)}/retry`,
-        { method: "POST", body: "{}" },
-        token,
-      ),
-  },
   integrations: {
     providerSettings: (
       token: string,
@@ -2335,103 +2306,55 @@ export const v1Api = {
       signal?: AbortSignal,
     ) =>
       apiV1Fetch<Record<string, unknown>>(
-        `/platform/integrations/${provider}/settings${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`,
+        "/platform/integrations/" +
+          encodeURIComponent(provider) +
+          "/settings" +
+          (environment ? "?environment=" + encodeURIComponent(environment) : ""),
         { signal },
         token,
       ),
-    saveProviderSettings: (token: string, provider: string, payload: Record<string, unknown>) =>
-      apiV1Fetch<Record<string, unknown>>(
-        `/platform/integrations/${provider}/settings`,
-        { method: "PUT", body: JSON.stringify(payload) },
-        token,
-      ),
-    initializeEtims: (token: string, body: Record<string, unknown> = {}) =>
+    initializeEtims: (token: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         "/platform/integrations/etims/initialize",
-        {
-          method: "POST",
-          body: JSON.stringify(body),
-        },
-        token,
-      ),
-    testEtimsConnection: (token: string, body: Record<string, unknown> = {}) =>
-      apiV1Fetch<Record<string, unknown>>(
-        "/platform/integrations/etims/test-connection",
-        {
-          method: "POST",
-          body: JSON.stringify(body),
-        },
-        token,
-      ),
-    refreshEtimsReferenceData: (token: string, body: Record<string, unknown> = {}) =>
-      apiV1Fetch<Record<string, unknown>>(
-        "/platform/integrations/etims/reference-data/refresh",
-        {
-          method: "POST",
-          body: JSON.stringify(body),
-        },
-        token,
-      ),
-    etimsReferenceStatus: (token: string) =>
-      apiV1Fetch<{ lists: Record<string, unknown>[] }>(
-        "/platform/integrations/etims/reference-data/status",
-        {},
-        token,
-      ),
-    rotateMpesaCallbackToken: (token: string, body: Record<string, unknown> = {}) =>
-      apiV1Fetch<Record<string, unknown>>(
-        "/platform/integrations/mpesa/rotate-callback-token",
-        {
-          method: "POST",
-          body: JSON.stringify(body),
-        },
-        token,
-      ),
-    createMpesaStkRequest: (
-      token: string,
-      invoiceId: string,
-      body: { phone: string; amount: number; idempotency_key: string },
-    ) =>
-      apiV1Fetch<MpesaPaymentRequest>(
-        `/platform/integrations/mpesa/invoices/${invoiceId}/stk-push`,
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),
-    mpesaPaymentRequest: (token: string, requestId: string) =>
-      apiV1Fetch<MpesaPaymentRequest>(
-        `/platform/integrations/mpesa/requests/${requestId}`,
-        {},
+    testEtimsConnection: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/integrations/etims/test-connection",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    rotateMpesaCallbackToken: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/integrations/mpesa/rotate-callback-token",
+        { method: "POST", body: JSON.stringify(body) },
         token,
       ),
     notificationTemplates: (token: string, signal?: AbortSignal) =>
-      apiV1Fetch<{ templates: Array<Record<string, unknown>> }>(
+      apiV1Fetch<{ templates: Record<string, unknown>[] }>(
         "/platform/notifications/templates",
         { signal },
         token,
       ),
     saveNotificationTemplate: (token: string, code: string, payload: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
-        `/platform/notifications/templates/${encodeURIComponent(code)}`,
+        "/platform/notifications/templates/" + encodeURIComponent(code),
         { method: "PUT", body: JSON.stringify(payload) },
         token,
       ),
-    sendNotification: (
-      token: string,
-      body: {
-        channel: "email" | "sms";
-        to: string;
-        subject?: string;
-        body: string;
-        idempotency_key: string;
-      },
-    ) =>
-      apiV1Fetch<OutboundNotification>(
-        "/platform/notifications/send",
-        { method: "POST", body: JSON.stringify(body) },
+    createMpesaStkRequest: (token: string, invoiceId: string, payload: Record<string, unknown>) =>
+      apiV1Fetch<MpesaPaymentRequest>(
+        "/platform/integrations/mpesa/invoices/" + encodeURIComponent(invoiceId) + "/stk-push",
+        { method: "POST", body: JSON.stringify(payload) },
         token,
       ),
-    notification: (token: string, id: string) =>
-      apiV1Fetch<OutboundNotification>(`/platform/notifications/${id}`, {}, token),
+    sendNotification: (token: string, payload: Record<string, unknown>) =>
+      apiV1Fetch<{ queued: boolean; configured: boolean; message: string; delivered?: boolean }>(
+        "/platform/notifications/send",
+        { method: "POST", body: JSON.stringify(payload) },
+        token,
+      ),
   },
   currencies: {
     list: (token: string, signal?: AbortSignal) =>
@@ -2673,8 +2596,122 @@ export const v1Api = {
         token,
       ),
   },
+  promotions: {
+    list: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/sales/promotions", { signal }, token),
+    create: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/sales/promotions",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+  },
+  receivablePromises: {
+    list: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/sales/receivables/promises", { signal }, token),
+    create: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/sales/receivables/promises",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+  },
+  platform: {
+    integrationExceptions: (token: string, limit = 100, signal?: AbortSignal) =>
+      apiV1Fetch<{ exceptions: Array<IntegrationException> }>(
+        "/platform/integrations/exceptions?limit=" + limit,
+        { signal },
+        token,
+      ).then((result) => result.exceptions || []),
+    retryEtimsEvent: (token: string, id: string) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/integrations/etims/events/" + encodeURIComponent(id) + "/retry",
+        { method: "POST", body: "{}" },
+        token,
+      ),
+    retryEtimsInvoice: (token: string, id: string) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/integrations/etims/invoices/" + encodeURIComponent(id) + "/retry",
+        { method: "POST", body: "{}" },
+        token,
+      ),
+    approvalRequests: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/approvals/requests", { signal }, token),
+    approvalInbox: (
+      token: string,
+      view: "my_pending" | "delegated_to_me" | "history",
+      signal?: AbortSignal,
+    ) =>
+      apiV1Fetch<Record<string, unknown>[]>(
+        "/platform/approvals/requests?view=" + encodeURIComponent(view),
+        { signal },
+        token,
+      ),
+    approvalRequest: (token: string, id: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/approvals/requests/" + encodeURIComponent(id),
+        { signal },
+        token,
+      ),
+    approvalRequestAction: (token: string, id: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/approvals/requests/" + encodeURIComponent(id) + "/actions",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    approvalWorkflows: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/approvals/workflows", { signal }, token),
+    saveApprovalWorkflow: (token: string, documentType: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/approvals/workflows/" + encodeURIComponent(documentType),
+        { method: "PUT", body: JSON.stringify(body) },
+        token,
+      ),
+    approvalDelegations: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/approvals/delegations", { signal }, token),
+    createApprovalDelegation: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/approvals/delegations",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    orgGrades: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/org/grades", { signal }, token),
+    saveOrgGrade: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/org/grades",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    orgCostCentres: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/org/cost-centres", { signal }, token),
+    saveOrgCostCentre: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/org/cost-centres",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    importJobs: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/imports/jobs", { signal }, token),
+    createImportJob: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/imports/jobs",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    reminders: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/reminders", { signal }, token),
+    documentRecords: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/platform/documents", { signal }, token),
+    documentPdfUrl: (documentType: string, documentId: string) =>
+      apiBase +
+      "/api/v1/platform/documents/" +
+      encodeURIComponent(documentType) +
+      "/" +
+      encodeURIComponent(documentId) +
+      "/pdf",
+  },
 };
-
 export type MpesaPaymentRequest = {
   id: string;
   invoice_id: string;
@@ -3097,7 +3134,7 @@ export type BackendInventoryLotRecord = {
   unit_cost: number;
 };
 
-export type MasterEntity = "customers" | "vendors" | "items" | "warehouses";
+export type MasterEntity = "customers" | "vendors" | "items" | "warehouses" | "payment-terms";
 
 export async function masterList(
   token: string,

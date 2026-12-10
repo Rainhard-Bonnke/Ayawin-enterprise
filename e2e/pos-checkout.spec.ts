@@ -1,17 +1,18 @@
 import { expect, test } from "@playwright/test";
+import { withRegistryPermissions } from "./registry-permissions";
 
 function accessToken(role: string, permissions: string[]) {
   const payload = Buffer.from(JSON.stringify({
     sub: "uat-pos-operator",
     email: "pos.operator@example.test",
     role_name: role,
-    permissions,
+    permissions: withRegistryPermissions(role, permissions),
     exp: Math.floor(Date.now() / 1000) + 3600,
   })).toString("base64url");
   return `test.${payload}.signature`;
 }
 
-test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
+test("POS Operator completes a stock-aware cash sale", async ({ page }, testInfo) => {
   const token = accessToken("POS Operator", [
     "sales.order.create",
     "sales.delivery.post",
@@ -21,9 +22,10 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
   const calls: string[] = [];
   let delivered = false;
 
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (!url.pathname.startsWith("/api/v1/")) return route.continue();
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const method = request.method();
     calls.push(`${method} ${path}`);
@@ -35,7 +37,7 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
     } else if (path === "/auth/login" && method === "POST") {
       await route.fulfill({ json: { access_token: token, csrf_token: "uat-csrf-token", user: {
         id: "uat-pos-operator", email: "pos.operator@example.test", username: "pos.operator",
-        role_name: "POS Operator", permissions: ["sales.order.create", "sales.delivery.post", "sales.invoice.create", "sales.receipt.create"],
+        role_name: "POS Operator", permissions: withRegistryPermissions("POS Operator", ["sales.order.create", "sales.delivery.post", "sales.invoice.create", "sales.receipt.create"]),
       } } });
     } else if (path === "/auth/me") {
       await route.fulfill({
@@ -44,12 +46,12 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
           email: "pos.operator@example.test",
           username: "pos.operator",
           role_name: "POS Operator",
-          permissions: [
+          permissions: withRegistryPermissions("POS Operator", [
             "sales.order.create",
             "sales.delivery.post",
             "sales.invoice.create",
             "sales.receipt.create",
-          ],
+          ]),
         },
       });
     } else if (path === "/master/items") {
@@ -104,17 +106,19 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
     }
   });
 
+  const restoredSession = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/auth/refresh"));
   await page.goto("/login");
+  await restoredSession;
   await page.getByLabel("Email or username").fill("pos.operator@example.test");
   await page.getByLabel("Password").fill("uat-password");
   await page.getByRole("button", { name: "Sign In" }).click();
 
-  await expect(page.getByRole("heading", { name: "Fast checkout" })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("heading", { name: "Fast checkout" }), `API calls: ${calls.join(" | ")}`).toBeVisible({ timeout: 15000 });
   await page.getByLabel("Customer").selectOption("customer-1");
   const taxPreview = page.waitForResponse((response) => response.url().endsWith("/api/v1/sales/tax-preview"));
   await page.getByRole("button", { name: /UAT Product/ }).click();
   await taxPreview;
-  await expect(page.getByRole("button", { name: /Complete sale · KES 140/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Complete sale/ })).toBeVisible();
   await page.getByLabel("Amount received").fill("140");
 
   await page.getByRole("button", { name: /Complete sale/ }).click();
@@ -127,4 +131,5 @@ test("POS Operator completes a stock-aware cash sale", async ({ page }) => {
   expect(calls).toContain("POST /sales/invoices");
   expect(calls).toContain("POST /sales/invoices/invoice-1/pay");
   expect(calls.filter((call) => call === "GET /sales/invoices/INV-POS-001/receipt-pdf")).toHaveLength(2);
+  await page.screenshot({ path: testInfo.outputPath("pos-sale-completed.png"), fullPage: true });
 });

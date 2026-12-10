@@ -100,7 +100,7 @@ function InventoryValuationPage() {
             Reconcile
           </Button>
           {report && (
-            <Badge variant={balanced ? "default" : "destructive"} className="h-9 gap-1 px-3">
+            <Badge variant={balanced ? "outline" : "destructive"} className="h-9 gap-1 px-3">
               {balanced ? (
                 <CheckCircle2 className="h-4 w-4" />
               ) : (

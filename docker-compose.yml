@@ -38,9 +38,14 @@ services:
       MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY}
       JWT_ACCESS_EXPIRES: 15m
       JWT_REFRESH_EXPIRES_DAYS: 7
+      OBJECT_STORAGE_BACKEND: local
+      ATTACHMENT_LOCAL_DIR: /app/storage/attachments
+      VIRUS_SCAN_MODE: off
     depends_on:
       - db
       - redis
+    volumes:
+      - attachments_storage:/app/storage/attachments
     ports:
       - '4000:4000'
     healthcheck:
@@ -49,6 +54,26 @@ services:
       timeout: 5s
       retries: 3
 
+  approval-escalation-worker:
+    build: ./backend
+    command: npm run worker:approvals
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${DATABASE_USER:?set DATABASE_USER}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
+      DATABASE_DB: ${DATABASE_DB:?set DATABASE_DB}
+      NODE_ENV: production
+    depends_on:
+      - db
+    restart: on-failure
+
 volumes:
   db_data:
   redis_data:
+  attachments_storage:
+    driver: local
+    driver_opts:
+      type: none
+      device: ./attachments
+      o: bind

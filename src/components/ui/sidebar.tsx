@@ -174,6 +174,8 @@ const Sidebar = React.forwardRef<
     if (collapsible === "none") {
       return (
         <div
+          role="complementary"
+          aria-label="Primary navigation"
           className={cn(
             "flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground",
             className,
@@ -204,7 +206,7 @@ const Sidebar = React.forwardRef<
               <SheetTitle>Sidebar</SheetTitle>
               <SheetDescription>Displays the mobile sidebar.</SheetDescription>
             </SheetHeader>
-            <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">{children}</div>
+            <div role="complementary" aria-label="Primary navigation" className="flex h-full min-h-0 w-full flex-col overflow-hidden">{children}</div>
           </SheetContent>
         </Sheet>
       );
@@ -246,6 +248,8 @@ const Sidebar = React.forwardRef<
         >
           <div
             data-sidebar="sidebar"
+            role="complementary"
+            aria-label="Primary navigation"
             className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
           >
             {children}
@@ -311,10 +315,10 @@ const SidebarRail = React.forwardRef<HTMLButtonElement, React.ComponentProps<"bu
 );
 SidebarRail.displayName = "SidebarRail";
 
-const SidebarInset = React.forwardRef<HTMLDivElement, React.ComponentProps<"main">>(
+const SidebarInset = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
   ({ className, ...props }, ref) => {
     return (
-      <main
+      <div
         ref={ref}
         className={cn(
           "relative flex w-full flex-1 flex-col bg-background",

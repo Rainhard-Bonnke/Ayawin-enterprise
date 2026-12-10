@@ -9,6 +9,7 @@
 - Record proof of delivery or an exception using the supported workflow.
 - Submit a driver stock count and route closure with declared collections and required notes.
 - Verify the submitted count/closure appears with the expected pending-review status.
+- As an authorized supervisor, add a vehicle, dispatch a warehouse-to-vehicle stock transfer, start a stocktake, submit counts, review the count, and reopen a rejected count for recount. Verify the workspace refreshes after each successful action and the transfer number is shown.
 
 ## Authorization checks
 - Verify the Driver cannot approve their own route closure, post customer receipts, change sales prices, or access user administration.

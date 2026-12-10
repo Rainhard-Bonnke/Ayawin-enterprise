@@ -44,6 +44,26 @@ services:
         sync: false
       - key: DOC_VERIFY_SECRET
         sync: false
+      - key: OBJECT_STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        value: us-east-1
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_FORCE_PATH_STYLE
+        value: "false"
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: VIRUS_SCAN_MODE
+        value: hook
+      - key: VIRUS_SCAN_HOOK_URL
+        sync: false
+      - key: VIRUS_SCAN_HOOK_TOKEN
+        sync: false
 
   - type: web
     name: ayawin-frontend
@@ -183,6 +203,24 @@ services:
     plan: starter
     buildCommand: cd backend && npm ci
     startCommand: cd backend && npm run worker:hr
+    numInstances: 1
+    restartPolicyType: on-failure
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ayawin-db
+          property: connectionString
+      - key: DATABASE_SSL
+        value: "true"
+
+  - type: worker
+    name: ayawin-approval-escalation-worker
+    runtime: node
+    plan: starter
+    buildCommand: cd backend && npm ci
+    startCommand: cd backend && npm run worker:approvals
     numInstances: 1
     restartPolicyType: on-failure
     envVars:

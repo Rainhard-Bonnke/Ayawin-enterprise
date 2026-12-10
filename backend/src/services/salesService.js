@@ -5,9 +5,14 @@ const gl = require("./glPostingService");
 const { ACCOUNT_CODES } = require("./accountCodes");
 const integration = require("./integrationService");
 const etimsEvents = require("./etimsEventService");
-const { logAudit, assertDifferentUser } = require("./auditService");
+const { logAudit } = require("./auditService");
 const { nextDocumentNo } = require("./documentNumberingService");
 const { roundMoney, sumMoney, lineMoney } = require("../lib/money");
+const {
+  getApprovalRequestForDocument,
+  persistApprovalRequest,
+  applyApprovalActionById,
+} = require("./approvalWorkflowService");
 
 const TAX_TREATMENTS = new Set(["standard", "zero_rated", "exempt", "out_of_scope"]);
 
@@ -276,6 +281,7 @@ async function createSalesOrder({
   const client = transactionClient || await pool.connect();
   try {
     if (ownsClient) await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id', $1, true)", [String(companyId)]);
     const partyAndWarehouse = await client.query(
       `SELECT
          EXISTS (SELECT 1 FROM erp_customers WHERE id = $1 AND company_id = $3 AND is_deleted = FALSE AND is_active = TRUE) AS customer_ok,
@@ -343,6 +349,15 @@ async function createSalesOrder({
       ],
     );
     const so = soResult.rows[0];
+    if (discountApprovalStatus === "pending") {
+      await persistApprovalRequest({
+        companyId,
+        documentType: "sales.discount",
+        documentId: String(so.id),
+        requestedBy: userId,
+        amount: discountAmount,
+      }, client);
+    }
 
     let lineNo = 1;
     for (const line of preparedLines) {
@@ -453,61 +468,124 @@ async function confirmSalesOrder({ companyId, userId, orderId }) {
   } finally { client.release(); }
 }
 
-async function approveSalesOrderDiscount({ companyId, userId, orderId, reason }) {
-  if (!String(reason || "").trim()) throw new Error("A reason is required to approve an above-limit discount");
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await client.query(
-      `SELECT id, created_by, discount_approval_status FROM erp_sales_orders
-       WHERE id=$1 AND company_id=$2 AND status='draft' AND is_deleted=FALSE FOR UPDATE`, [orderId, companyId],
-    );
-    const order = result.rows[0];
-    if (!order || order.discount_approval_status !== "pending") throw new Error("Sales order is not awaiting discount approval");
-    assertDifferentUser(order.created_by, userId);
-    await client.query(
-      `UPDATE erp_sales_orders SET discount_approval_status='approved', discount_approved_by=$3,
-         discount_approved_at=NOW(), discount_approval_reason=$4, updated_at=NOW(), updated_by=$3
-       WHERE id=$1 AND company_id=$2`, [orderId, companyId, userId, String(reason).trim().slice(0, 1000)],
-    );
-    await logAudit({ client, companyId, userId, entityType: "erp_sales_orders", entityId: orderId,
-      action: "sales_discount_approved", newValues: { reason: String(reason).trim().slice(0, 1000), discount_approval_status: "approved" } });
-    await client.query("COMMIT");
-    return { ok: true, order_id: orderId, discount_approval_status: "approved" };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally { client.release(); }
-}
-
-async function approveSalesOrderCreditOverride({ companyId, userId, orderId, reason }) {
+async function approveSalesOrderWithWorkflow({ companyId, userId, orderId, reason, documentType }) {
   const cleanReason = String(reason || "").trim();
-  if (!cleanReason) throw new Error("A reason is required to approve a credit override");
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  if (!cleanReason) throw new Error("A reason is required to approve this sales order request");
+  if (!companyId || !userId || !orderId || !["sales.discount", "sales.credit_override"].includes(documentType)) {
+    throw new Error("Valid company, user, order and approval type are required");
+  }
+  return pool.withTenantTransaction(companyId, async (client) => {
     const orderResult = await client.query(
-      `SELECT id, created_by, customer_id FROM erp_sales_orders
+      `SELECT id, created_by, customer_id, total_amount, discount_amount, discount_approval_status
+       FROM erp_sales_orders
        WHERE id=$1 AND company_id=$2 AND status='draft' AND is_deleted=FALSE FOR UPDATE`, [orderId, companyId],
     );
     const order = orderResult.rows[0];
     if (!order) throw new Error("Draft sales order not found");
-    assertDifferentUser(order.created_by, userId);
-    const customer = await client.query("SELECT credit_hold FROM erp_customers WHERE id=$1 AND company_id=$2 FOR UPDATE", [order.customer_id, companyId]);
-    if (customer.rows[0]?.credit_hold) throw new Error("A customer on manual credit hold cannot receive a credit override");
-    await client.query(
-      `UPDATE erp_sales_orders SET credit_override_approved_by=$3, credit_override_reason=$4,
-         credit_override_approved_at=NOW(), credit_override_expires_at=NOW()+INTERVAL '1 hour', updated_at=NOW(), updated_by=$3
-       WHERE id=$1 AND company_id=$2`, [orderId, companyId, userId, cleanReason.slice(0, 1000)],
+    if (documentType === "sales.discount" && order.discount_approval_status !== "pending") {
+      throw new Error("Sales order is not awaiting discount approval");
+    }
+    if (documentType === "sales.credit_override") {
+      const customer = await client.query(
+        "SELECT credit_hold FROM erp_customers WHERE id=$1 AND company_id=$2 FOR UPDATE",
+        [order.customer_id, companyId],
+      );
+      if (customer.rows[0]?.credit_hold) {
+        throw new Error("A customer on manual credit hold cannot receive a credit override");
+      }
+    }
+
+    const userResult = await client.query(
+      `SELECT user_row.id, user_row.email, role.name AS role, org_position.id::text AS position
+       FROM erp_users user_row
+       LEFT JOIN erp_roles role ON role.id=user_row.role_id
+       LEFT JOIN LATERAL (
+         SELECT position.id
+         FROM erp_employees employee
+         JOIN erp_org_positions position
+           ON position.id=employee.position_id AND position.company_id=employee.company_id
+         WHERE employee.company_id=user_row.company_id AND employee.user_id=user_row.id
+           AND employee.is_active=TRUE AND employee.is_deleted=FALSE
+         ORDER BY employee.updated_at DESC LIMIT 1
+       ) org_position ON TRUE
+       WHERE user_row.id=$1 AND user_row.company_id=$2 AND user_row.status='active'
+         AND user_row.is_deleted=FALSE`,
+      [userId, companyId],
     );
-    await logAudit({ client, companyId, userId, entityType: "erp_sales_orders", entityId: orderId,
-      action: "sales_credit_override_approved", newValues: { reason: cleanReason.slice(0, 1000), expires_in_minutes: 60 } });
-    await client.query("COMMIT");
-    return { ok: true, order_id: orderId, credit_override_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString() };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally { client.release(); }
+    const actor = userResult.rows[0];
+    if (!actor) throw new Error("Approver must be an active user in this company");
+
+    let approvalRequest = await getApprovalRequestForDocument({
+      companyId,
+      documentType,
+      documentId: String(orderId),
+    }, client);
+    if (!approvalRequest) {
+      approvalRequest = await persistApprovalRequest({
+        companyId,
+        documentType,
+        documentId: String(orderId),
+        requestedBy: order.created_by,
+        amount: documentType === "sales.discount" ? order.discount_amount : order.total_amount,
+      }, client);
+    }
+    const updatedRequest = await applyApprovalActionById(approvalRequest.id, "approve", {
+      id: actor.id,
+      email: actor.email,
+      role: actor.role,
+      position: actor.position,
+    }, { companyId, comment: cleanReason }, client);
+
+    if (updatedRequest.status === "approved" && documentType === "sales.discount") {
+      await client.query(
+        `UPDATE erp_sales_orders SET discount_approval_status='approved', discount_approved_by=$3,
+           discount_approved_at=NOW(), discount_approval_reason=$4, updated_at=NOW(), updated_by=$3
+         WHERE id=$1 AND company_id=$2 AND status='draft' AND discount_approval_status='pending'`,
+        [orderId, companyId, userId, cleanReason.slice(0, 1000)],
+      );
+    }
+    let creditOverrideExpiresAt = null;
+    if (updatedRequest.status === "approved" && documentType === "sales.credit_override") {
+      const result = await client.query(
+        `UPDATE erp_sales_orders SET credit_override_approved_by=$3, credit_override_reason=$4,
+           credit_override_approved_at=NOW(), credit_override_expires_at=NOW()+INTERVAL '1 hour',
+           updated_at=NOW(), updated_by=$3
+         WHERE id=$1 AND company_id=$2 AND status='draft'
+         RETURNING credit_override_expires_at`,
+        [orderId, companyId, userId, cleanReason.slice(0, 1000)],
+      );
+      creditOverrideExpiresAt = result.rows[0]?.credit_override_expires_at || null;
+    }
+    await logAudit({
+      client,
+      companyId,
+      userId,
+      entityType: "erp_sales_orders",
+      entityId: String(orderId),
+      action: updatedRequest.status === "approved"
+        ? documentType === "sales.discount" ? "sales_discount_approved" : "sales_credit_override_approved"
+        : `${documentType}_approval_action`,
+      newValues: { approval_request_id: updatedRequest.id, approval_status: updatedRequest.status },
+    });
+    return {
+      ok: true,
+      order_id: orderId,
+      discount_approval_status: documentType === "sales.discount" && updatedRequest.status === "approved"
+        ? "approved"
+        : order.discount_approval_status,
+      approval_status: updatedRequest.status,
+      approval_request_id: updatedRequest.id,
+      credit_override_expires_at: creditOverrideExpiresAt,
+    };
+  });
+}
+
+async function approveSalesOrderDiscount(input) {
+  return approveSalesOrderWithWorkflow({ ...input, documentType: "sales.discount" });
+}
+
+async function approveSalesOrderCreditOverride(input) {
+  return approveSalesOrderWithWorkflow({ ...input, documentType: "sales.credit_override" });
 }
 
 async function postDeliveryNote({ companyId, userId, deliveryId, postGl = true, client: transactionClient = null }) {

@@ -19,7 +19,8 @@ describe("shared form validation", () => {
     expect(kenyanPhoneSchema.safeParse("0712345678").success).toBe(true);
     expect(kenyanPhoneSchema.safeParse("+254712345678").success).toBe(true);
     expect(kenyanPhoneSchema.safeParse("254712345678").success).toBe(false);
-    expect(kenyanPhoneSchema.safeParse("071234567").success).toBe(false);
+    expect(kenyanPhoneSchema.safeParse("071234567").success).toBe(true);
+    expect(kenyanPhoneSchema.safeParse("0201234567").success).toBe(true);
   });
 
   it("accepts money strings with exactly two decimal places", () => {

@@ -1,11 +1,12 @@
-import { expect, test } from "@playwright/test";
+﻿import { expect, test } from "@playwright/test";
+import { withRegistryPermissions } from "./registry-permissions";
 
 function token() {
   const payload = Buffer.from(JSON.stringify({
     sub: "uat-sales-rep",
     email: "sales.rep@example.test",
     role_name: "Sales Rep",
-    permissions: ["sales.order.create"],
+    permissions: withRegistryPermissions("Sales Rep", ["sales.view", "sales.order.create"]),
     exp: Math.floor(Date.now() / 1000) + 3600,
   })).toString("base64url");
   return `test.${payload}.signature`;
@@ -16,7 +17,7 @@ const user = {
   email: "sales.rep@example.test",
   username: "sales.rep",
   role_name: "Sales Rep",
-  permissions: ["sales.order.create"],
+  permissions: withRegistryPermissions("Sales Rep", ["sales.view", "sales.order.create"]),
 };
 
 async function signIn(page: import("@playwright/test").Page) {
@@ -62,7 +63,8 @@ test("login refreshes an expired access token and retries the request", async ({
   });
 
   await signIn(page);
-  await page.getByRole("link", { name: "Sales orders", exact: true }).click();
+  await page.getByRole("button", { name: "Sales" }).click();
+  await page.getByRole("link", { name: "Sales Orders", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sales & Orders" })).toBeVisible();
   await expect.poll(() => orderReads).toBe(2);
   expect(refreshCalls).toBe(2);
@@ -91,9 +93,10 @@ test("a sales user cannot open user administration", async ({ page }) => {
   });
 
   await signIn(page);
-  await expect(page.getByRole("link", { name: "Sales orders", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sales" }).click();
+  await expect(page.getByRole("link", { name: "Sales Orders", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Users & Roles" })).toHaveCount(0);
   await page.goto("/users");
-  await expect(page).toHaveURL(/\/sales$/);
-  await expect(page.getByRole("heading", { name: "Sales & Orders" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /access to this workspace/ })).toBeVisible();
+  await expect(page.getByText(/users\.view|users\.edit|users\.create/)).toBeVisible();
 });

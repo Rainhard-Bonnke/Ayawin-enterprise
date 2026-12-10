@@ -19,13 +19,11 @@ describe("customer form schema", () => {
     expect(customerFormSchema.safeParse(validCustomer).success).toBe(true);
   });
 
-  it("rejects malformed KRA PIN, phone, and non-exact money strings", () => {
+  it("rejects malformed KRA PIN and non-exact money strings while accepting the official minimum phone length", () => {
     expect(customerFormSchema.safeParse({ ...validCustomer, kra_pin: "B123456789Z" }).success).toBe(
       false,
     );
-    expect(customerFormSchema.safeParse({ ...validCustomer, contact: "071234567" }).success).toBe(
-      false,
-    );
+    expect(customerFormSchema.safeParse({ ...validCustomer, contact: "071234567" }).success).toBe(true);
     expect(customerFormSchema.safeParse({ ...validCustomer, credit_limit: "25000" }).success).toBe(
       false,
     );

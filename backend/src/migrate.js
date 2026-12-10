@@ -5,9 +5,28 @@ const pool = require("./db");
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "..", "migrations");
 const MIGRATION_LOCK_KEY = "erp_schema_migration_lock";
-const PREVIOUS_MIGRATION_CHECKSUMS = Object.freeze({
-  "063_numbered_document_void_guards.sql": "d89b5cba9be436e7dc104a0f8b5aa7f8f5b889e5f64850e9e686886d6c3f398d",
+const ALLOWED_DUPLICATE_PREFIXES = Object.freeze({
+  "046": Object.freeze(["046_customer_credit_note_refunds.sql", "046_delivery_proof_track.sql"]),
+  "066": Object.freeze(["066_pos_delivery_permission.sql", "066_posted_journal_line_insert_guard.sql"]),
+  "099": Object.freeze(["099_document_attachments.sql", "099_employee_user_link_unique.sql"]),
 });
+const PREVIOUS_MIGRATION_CHECKSUMS = Object.freeze({
+  "063_numbered_document_void_guards.sql": Object.freeze([
+    "d89b5cba9be436e7dc104a0f8b5aa7f8f5b889e5f64850e9e686886d6c3f398d",
+  ]),
+  "097_remove_demo_fixture_data.sql": Object.freeze([
+    "09ba97eee0fa0add1f271b925a21c91e15aa9573ea8735325f3c2b955413293a",
+    "75e1188c8b3ed633b3b6c6f225513c58c96f1d483b542696c7b9490d124a39b5",
+    "a634fb7ae987697796ae333b68e5796475f0953130fc4ae9e9e46a8027607e9b",
+  ]),
+  "130_phase1_navigation_permissions.sql": Object.freeze([
+    "6ea8466c093d21c34499c5c47cffe266be01c2fb1cf523bb084043962d09b6a3",
+  ]),
+});
+
+function isApprovedPreviousChecksum(file, checksum) {
+  return PREVIOUS_MIGRATION_CHECKSUMS[file]?.includes(checksum) || false;
+}
 
 function checksumForSql(sql) {
   return crypto.createHash("sha256").update(sql).digest("hex");
@@ -42,6 +61,25 @@ async function getAppliedMigrations(client) {
     "SELECT name, checksum FROM erp_schema_migrations WHERE status <> 'failed' ORDER BY name",
   );
   return new Map(result.rows.map((row) => [row.name, row.checksum || null]));
+}
+
+async function backfillMissingChecksums(client, checksums, { dryRun = false } = {}) {
+  const missing = await client.query(
+    "SELECT name FROM erp_schema_migrations WHERE checksum IS NULL",
+  );
+  for (const row of missing.rows) {
+    const checksum = checksums.get(row.name);
+    if (!checksum) {
+      throw new Error(`Applied migration ${row.name} has no shipped migration file`);
+    }
+    if (!dryRun) {
+      await client.query(
+        "UPDATE erp_schema_migrations SET checksum = $2 WHERE name = $1 AND checksum IS NULL",
+        [row.name, checksum],
+      );
+    }
+  }
+  return missing.rows.length;
 }
 
 async function listMigrationFiles() {
@@ -80,22 +118,35 @@ async function runMigrations(options = {}) {
   try {
     await client.query("SELECT pg_advisory_lock(hashtext($1))", [lockName]);
     const files = await listMigrationFiles();
+    await validateMigrationFiles(files);
+    if (!dryRun) {
+      await ensureMigrationsTable(client);
+    }
     let done = new Map();
     const ledgerExists = await client.query("SELECT to_regclass('public.erp_schema_migrations') AS name");
     if (ledgerExists.rows[0]?.name) {
       done = await getAppliedMigrations(client);
-    } else if (!dryRun) {
-      await ensureMigrationsTable(client);
+    }
+
+    const checksums = new Map();
+    for (const file of files) {
+      const sql = await fs.readFile(path.join(MIGRATIONS_DIR, file), "utf8");
+      checksums.set(file, checksumForSql(sql));
+    }
+
+    if (!dryRun && ledgerExists.rows[0]?.name) {
+      await backfillMissingChecksums(client, checksums);
+      await client.query("ALTER TABLE erp_schema_migrations ALTER COLUMN checksum SET NOT NULL");
     }
 
     for (const file of files) {
       const filePath = path.join(MIGRATIONS_DIR, file);
       const sql = await fs.readFile(filePath, "utf8");
-      const expectedChecksum = checksumForSql(sql);
+      const expectedChecksum = checksums.get(file);
       const recordedChecksum = done.get(file);
 
       if (recordedChecksum && recordedChecksum !== expectedChecksum) {
-        if (recordedChecksum !== PREVIOUS_MIGRATION_CHECKSUMS[file]) {
+        if (!isApprovedPreviousChecksum(file, recordedChecksum)) {
           throw new Error(`Migration checksum mismatch for ${file}: recorded ${recordedChecksum}, expected ${expectedChecksum}`);
         }
         if (!dryRun) {
@@ -165,7 +216,11 @@ async function getMigrationStatus() {
       pending.push({ file, checksum: currentChecksum, status: "pending" });
       continue;
     }
-    if (row.checksum && row.checksum !== currentChecksum && row.checksum !== PREVIOUS_MIGRATION_CHECKSUMS[file]) {
+    if (!row.checksum) {
+      pending.push({ file, checksum: currentChecksum, status: "checksum_missing" });
+      continue;
+    }
+    if (row.checksum && row.checksum !== currentChecksum && !isApprovedPreviousChecksum(file, row.checksum)) {
       pending.push({ file, checksum: currentChecksum, status: "checksum_mismatch", recorded: row.checksum });
     }
   }
@@ -180,4 +235,23 @@ async function getMigrationStatus() {
   };
 }
 
-module.exports = { runMigrations, getMigrationStatus, ensureAuditPartitions, checksumForSql };
+async function validateMigrationFiles(files) {
+  const prefixes = new Map();
+  for (const file of files) {
+    const match = /^([0-9]+)_/.exec(file);
+    if (!match) throw new Error(`Migration file ${file} does not start with a numeric prefix`);
+    const prefix = match[1];
+    const names = prefixes.get(prefix) || [];
+    names.push(file);
+    prefixes.set(prefix, names);
+  }
+  for (const [prefix, names] of prefixes) {
+    if (names.length < 2) continue;
+    const allowed = ALLOWED_DUPLICATE_PREFIXES[prefix];
+    if (!allowed || names.slice().sort().join("\n") !== allowed.slice().sort().join("\n")) {
+      throw new Error(`Unexpected duplicate migration numeric prefix ${prefix}: ${names.join(", ")}`);
+    }
+  }
+}
+
+module.exports = { runMigrations, getMigrationStatus, ensureAuditPartitions, checksumForSql, isApprovedPreviousChecksum, validateMigrationFiles, backfillMissingChecksums };

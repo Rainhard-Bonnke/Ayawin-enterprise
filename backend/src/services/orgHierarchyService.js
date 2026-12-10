@@ -1,74 +1,50 @@
 const crypto = require("crypto");
+const pool = require("../db");
 
-const orgHierarchyRegistry = new Map();
-
-function createOrgNode({ companyId, name, type, parentId = null, branchId = null, metadata = {} }) {
-  if (!companyId || !name || !type) {
-    throw new Error("companyId, name, and type are required");
-  }
-
-  const node = {
-    id: crypto.randomUUID(),
-    companyId: String(companyId),
-    name: String(name).trim(),
-    type: String(type).toLowerCase(),
-    parentId: parentId ? String(parentId) : null,
-    branchId: branchId ? String(branchId) : null,
-    metadata: metadata && typeof metadata === "object" ? metadata : {},
-    createdAt: new Date().toISOString(),
-  };
-
-  const current = orgHierarchyRegistry.get(node.companyId) || [];
-  if (node.parentId) {
-    const parent = current.find((entry) => entry.id === node.parentId);
-    if (!parent) {
-      throw new Error("Parent org unit was not found in the same company hierarchy");
-    }
-    if (parent.type === node.type && node.type !== "company") {
-      // allow branch parent/department but disallow same-type nesting to keep the hierarchy predictable
-      // no-op, still valid
-    }
-  }
-
-  current.push(node);
-  orgHierarchyRegistry.set(node.companyId, current);
-  return node;
+function mapNode(row) {
+  return { id: row.id, companyId: row.company_id, name: row.name, type: row.type,
+    parentId: row.parent_id, branchId: row.branch_id, metadata: row.metadata, createdAt: row.created_at };
 }
 
-function listOrgHierarchy(companyId) {
-  const nodes = orgHierarchyRegistry.get(String(companyId)) || [];
-  return nodes.map((node) => ({ ...node }));
+async function createOrgNode({ companyId, name, type, parentId = null, branchId = null, metadata = {} }, db = pool) {
+  if (!companyId || !name || !type) throw new Error("companyId, name, and type are required");
+  const cleanName = String(name).trim();
+  if (!cleanName || cleanName.length > 160) throw new Error("name must be between 1 and 160 characters");
+  const normalizedType = String(type).toLowerCase();
+  if (!/^[a-z][a-z_]{1,39}$/.test(normalizedType)) throw new Error("type is invalid");
+  if (parentId) {
+    const parent = await db.query("SELECT id FROM erp_org_hierarchy_nodes WHERE id=$1 AND company_id=$2", [parentId, companyId]);
+    if (!parent.rows[0]) throw new Error("Parent org unit was not found in the same company hierarchy");
+  }
+  const result = await db.query(
+    `INSERT INTO erp_org_hierarchy_nodes(id, company_id, name, type, parent_id, branch_id, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,
+    [crypto.randomUUID(), companyId, cleanName, normalizedType, parentId, branchId, JSON.stringify(metadata && typeof metadata === "object" ? metadata : {})],
+  );
+  return mapNode(result.rows[0]);
 }
 
-function buildOrgTree(companyId) {
-  const nodes = listOrgHierarchy(companyId);
+async function listOrgHierarchy(companyId, db = pool) {
+  if (!companyId) throw new Error("companyId is required to list the organization hierarchy");
+  const result = await db.query("SELECT * FROM erp_org_hierarchy_nodes WHERE company_id=$1 ORDER BY created_at, name", [companyId]);
+  return result.rows.map(mapNode);
+}
+
+async function buildOrgTree(companyId, db = pool) {
+  const nodes = await listOrgHierarchy(companyId, db);
   const byId = new Map(nodes.map((node) => [node.id, { ...node, children: [] }]));
-  for (const node of byId.values()) {
-    if (node.parentId && byId.has(node.parentId)) {
-      byId.get(node.parentId).children.push(node);
-    }
-  }
-  return Array.from(byId.values()).filter((node) => !node.parentId);
+  for (const node of byId.values()) if (node.parentId && byId.has(node.parentId)) byId.get(node.parentId).children.push(node);
+  return [...byId.values()].filter((node) => !node.parentId);
 }
 
-function validateHierarchy(companyId) {
-  const nodes = listOrgHierarchy(companyId);
+async function validateHierarchy(companyId, db = pool) {
+  const nodes = await listOrgHierarchy(companyId, db);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   for (const node of nodes) {
-    if (node.parentId && !byId.has(node.parentId)) {
-      return { valid: false, reason: `Missing parent for ${node.name}` };
-    }
-    if (node.parentId === node.id) {
-      return { valid: false, reason: `Self-parent loop detected for ${node.name}` };
-    }
+    if (node.parentId && !byId.has(node.parentId)) return { valid: false, reason: `Missing parent for ${node.name}` };
+    if (node.parentId === node.id) return { valid: false, reason: `Self-parent loop detected for ${node.name}` };
   }
   return { valid: true, nodes };
 }
 
-module.exports = {
-  orgHierarchyRegistry,
-  createOrgNode,
-  listOrgHierarchy,
-  buildOrgTree,
-  validateHierarchy,
-};
+module.exports = { createOrgNode, listOrgHierarchy, buildOrgTree, validateHierarchy };

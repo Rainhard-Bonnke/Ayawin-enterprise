@@ -25,4 +25,23 @@ const poolConfig = process.env.DATABASE_URL
 
 const pool = new Pool(poolConfig);
 
+async function withTenantTransaction(companyId, work) {
+  if (!companyId) throw new Error("companyId is required for tenant transaction");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id', $1, true)", [String(companyId)]);
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    await client.query("SELECT set_config('app.company_id', '', true)").catch(() => {});
+    client.release();
+  }
+}
+
+pool.withTenantTransaction = withTenantTransaction;
 module.exports = pool;
