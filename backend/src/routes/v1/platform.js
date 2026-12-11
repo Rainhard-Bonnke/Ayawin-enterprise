@@ -747,6 +747,106 @@ router.post("/org-hierarchy", requirePermission("org.manage"), async (req, res) 
   }
 });
 
+router.get("/org/departments", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM erp_org_departments WHERE company_id=$1 ORDER BY name",
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/org/departments", requirePermission("hr.create"), async (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  const name = String(req.body?.name || "").trim();
+  if (!code || !name) return res.status(400).json({ error: "Department code and name are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_org_departments (company_id,parent_id,code,name,description,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,'active',$6)
+     ON CONFLICT (company_id,code) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,
+       parent_id=EXCLUDED.parent_id,updated_at=NOW()
+     RETURNING *`,
+    [req.user.company_id, req.body?.parent_id || null, code, name, req.body?.description || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/org/positions", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT p.*,d.name AS department_name,g.name AS grade_name
+     FROM erp_org_positions p
+     LEFT JOIN erp_org_departments d ON d.id=p.department_id AND d.company_id=p.company_id
+     LEFT JOIN erp_org_grades g ON g.id=p.grade_id AND g.company_id=p.company_id
+     WHERE p.company_id=$1 AND p.status<> 'closed' ORDER BY p.title`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/org/positions", requirePermission("hr.create"), async (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  const title = String(req.body?.title || "").trim();
+  if (!code || !title) return res.status(400).json({ error: "Position code and title are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_org_positions
+       (company_id,department_id,code,title,grade_id,reports_to,status,headcount_budget,filled_count,cost_centre_id,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'active',$7,$8,$9,$10)
+     ON CONFLICT (company_id,code) DO UPDATE SET title=EXCLUDED.title,department_id=EXCLUDED.department_id,
+       grade_id=EXCLUDED.grade_id,reports_to=EXCLUDED.reports_to,headcount_budget=EXCLUDED.headcount_budget,
+       filled_count=EXCLUDED.filled_count,cost_centre_id=EXCLUDED.cost_centre_id,updated_at=NOW()
+     RETURNING *`,
+    [req.user.company_id, req.body?.department_id || null, code, title, req.body?.grade_id || null,
+      req.body?.reports_to || null, Number(req.body?.headcount_budget || 1),
+      Number(req.body?.filled_count || 0), req.body?.cost_centre_id || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/org/grades", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM erp_org_grades WHERE company_id=$1 AND active=TRUE ORDER BY minimum_salary",
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/org/grades", requirePermission("hr.create"), async (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  const name = String(req.body?.name || "").trim();
+  if (!code || !name) return res.status(400).json({ error: "Grade code and name are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_org_grades (company_id,code,name,minimum_salary,maximum_salary,active)
+     VALUES ($1,$2,$3,$4,$5,TRUE)
+     ON CONFLICT (company_id,code) DO UPDATE SET name=EXCLUDED.name,
+       minimum_salary=EXCLUDED.minimum_salary,maximum_salary=EXCLUDED.maximum_salary,active=TRUE
+     RETURNING *`,
+    [req.user.company_id, code, name, Number(req.body?.minimum_salary || req.body?.min_salary || 0),
+      Number(req.body?.maximum_salary || req.body?.max_salary || 0)],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/org/cost-centres", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM erp_cost_centres WHERE company_id=$1 AND active=TRUE ORDER BY code",
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/org/cost-centres", requirePermission("finance.branch.manage"), async (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  const name = String(req.body?.name || "").trim();
+  if (!code || !name) return res.status(400).json({ error: "Cost-centre code and name are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_cost_centres (company_id,code,name,department_id,active)
+     VALUES ($1,$2,$3,$4,TRUE)
+     ON CONFLICT (company_id,code) DO UPDATE SET name=EXCLUDED.name,department_id=EXCLUDED.department_id,active=TRUE
+     RETURNING *`,
+    [req.user.company_id, code, name, req.body?.department_id || null],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
 router.get("/branch-dimensions", requirePermission("finance.view"), async (req, res) => {
   try {
     return res.json(await listBranchDimensions(req.user.company_id));
@@ -888,6 +988,101 @@ router.post("/notifications/:id/read", requirePermission("notifications.view"), 
   }
 });
 
+router.get("/notifications/preferences", requirePermission("notifications.view"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT notification_preferences FROM erp_user_profiles WHERE user_id=$1 AND company_id=$2",
+    [req.user.id, req.user.company_id],
+  );
+  return res.json(result.rows[0]?.notification_preferences || {});
+});
+
+router.put("/notifications/preferences", requirePermission("notifications.view"), async (req, res) => {
+  const prefs = req.body && typeof req.body === "object" ? req.body : {};
+  const result = await pool.query(
+    `INSERT INTO erp_user_profiles (company_id,user_id,notification_preferences)
+     VALUES ($2,$1,$3::jsonb)
+     ON CONFLICT (user_id) DO UPDATE SET notification_preferences=EXCLUDED.notification_preferences,updated_at=NOW()
+     RETURNING notification_preferences`,
+    [req.user.id, req.user.company_id, JSON.stringify(prefs)],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "User not found" });
+  return res.json(result.rows[0].notification_preferences);
+});
+
+router.get("/imports/jobs", requirePermission("master_data.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_import_jobs
+     WHERE company_id=$1
+     ORDER BY created_at DESC LIMIT 100`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/imports/jobs", requirePermission("master_data.create"), async (req, res) => {
+  const entityType = String(req.body?.import_type || req.body?.entity_type || "").trim();
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (!entityType) return res.status(400).json({ error: "import_type is required" });
+  try {
+    const result = await processImport({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      entityType,
+      rows,
+      fileName: req.body?.source_file || req.body?.file_name || null,
+      dryRun: req.body?.dry_run === true,
+    });
+    return res.status(req.body?.dry_run === true ? 200 : 201).json(result);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/imports/jobs/:id/rollback", requirePermission("master_data.create"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const job = await client.query(
+      "SELECT * FROM erp_import_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!job.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Import job not found" });
+    }
+    if (job.rows[0].status === "rolled_back") {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Import job has already been rolled back" });
+    }
+    const importType = job.rows[0].import_type || job.rows[0].entity_type;
+    const report = job.rows[0].report || {};
+    const touchedIds = Array.isArray(report.touched_ids) ? report.touched_ids : [];
+    const rollbackTable = {
+      customers: "erp_customers",
+      items: "erp_items",
+      attendance: "erp_attendance",
+    }[String(importType)];
+    if (rollbackTable && touchedIds.length) {
+      await client.query(
+        `DELETE FROM ${rollbackTable} WHERE company_id=$1 AND id=ANY($2::uuid[])`,
+        [req.user.company_id, touchedIds],
+      );
+    }
+    await client.query(
+      `UPDATE erp_import_jobs SET status='rolled_back',rolled_back_at=NOW(),updated_at=NOW()
+       WHERE id=$1 AND company_id=$2`,
+      [req.params.id, req.user.company_id],
+    );
+    await client.query("COMMIT");
+    return res.json({ ok: true, job_id: req.params.id, status: "rolled_back" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally {
+    client.release();
+  }
+});
+
 router.post("/opening-balances/import", requirePermission("finance.edit"), async (req, res) => {
   const client = await pool.connect();
   try {
@@ -972,6 +1167,7 @@ router.post("/import", requirePermission("master_data.create"), async (req, res)
       entityType: entity_type,
       rows,
       fileName: file_name,
+      dryRun: req.body?.dry_run === true,
     });
     return res.status(201).json(result);
   } catch (err) {

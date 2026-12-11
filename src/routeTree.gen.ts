@@ -64,6 +64,7 @@ import { Route as AppTransfersRouteImport } from './routes/_app.transfers'
 import { Route as AppUsersRouteImport } from './routes/_app.users'
 import { Route as AppHrRecruitmentRouteImport } from './routes/_app.hr.recruitment'
 import { Route as AppPlatformApprovalsRouteImport } from './routes/_app.platform.approvals'
+import { Route as AppProcurementContractsTendersRouteImport } from './routes/_app.procurement.contracts-tenders'
 import { Route as AppProcurementRfqRouteImport } from './routes/_app.procurement.rfq'
 import { Route as AppSalesPricingRouteImport } from './routes/_app.sales.pricing'
 import { Route as AppSalesCrmLeadsRouteImport } from './routes/_app.sales.crm.leads'
@@ -343,6 +344,12 @@ const AppPlatformApprovalsRoute = AppPlatformApprovalsRouteImport.update({
   path: '/platform/approvals',
   getParentRoute: () => AppRoute,
 } as any)
+const AppProcurementContractsTendersRoute =
+  AppProcurementContractsTendersRouteImport.update({
+    id: '/contracts-tenders',
+    path: '/contracts-tenders',
+    getParentRoute: () => AppProcurementRoute,
+  } as any)
 const AppProcurementRfqRoute = AppProcurementRfqRouteImport.update({
   id: '/rfq',
   path: '/rfq',
@@ -420,6 +427,7 @@ export interface FileRoutesByFullPath {
   '/users': typeof AppUsersRoute
   '/hr/recruitment': typeof AppHrRecruitmentRoute
   '/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
   '/sales/pricing': typeof AppSalesPricingRouteWithChildren
   '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
@@ -480,6 +488,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/hr/recruitment': typeof AppHrRecruitmentRoute
   '/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
   '/sales/pricing': typeof AppSalesPricingRouteWithChildren
   '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
@@ -542,6 +551,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/hr/recruitment': typeof AppHrRecruitmentRoute
   '/_app/platform/approvals': typeof AppPlatformApprovalsRoute
+  '/_app/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/_app/procurement/rfq': typeof AppProcurementRfqRoute
   '/_app/sales/pricing': typeof AppSalesPricingRouteWithChildren
   '/_app/sales/crm/leads': typeof AppSalesCrmLeadsRoute
@@ -604,6 +614,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/hr/recruitment'
     | '/platform/approvals'
+    | '/procurement/contracts-tenders'
     | '/procurement/rfq'
     | '/sales/pricing'
     | '/sales/crm/leads'
@@ -664,6 +675,7 @@ export interface FileRouteTypes {
     | '/'
     | '/hr/recruitment'
     | '/platform/approvals'
+    | '/procurement/contracts-tenders'
     | '/procurement/rfq'
     | '/sales/pricing'
     | '/sales/crm/leads'
@@ -725,6 +737,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/hr/recruitment'
     | '/_app/platform/approvals'
+    | '/_app/procurement/contracts-tenders'
     | '/_app/procurement/rfq'
     | '/_app/sales/pricing'
     | '/_app/sales/crm/leads'
@@ -1123,6 +1136,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPlatformApprovalsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/procurement/contracts-tenders': {
+      id: '/_app/procurement/contracts-tenders'
+      path: '/contracts-tenders'
+      fullPath: '/procurement/contracts-tenders'
+      preLoaderRoute: typeof AppProcurementContractsTendersRouteImport
+      parentRoute: typeof AppProcurementRoute
+    }
     '/_app/procurement/rfq': {
       id: '/_app/procurement/rfq'
       path: '/rfq'
@@ -1165,10 +1185,12 @@ const AppHrRouteChildren: AppHrRouteChildren = {
 const AppHrRouteWithChildren = AppHrRoute._addFileChildren(AppHrRouteChildren)
 
 interface AppProcurementRouteChildren {
+  AppProcurementContractsTendersRoute: typeof AppProcurementContractsTendersRoute
   AppProcurementRfqRoute: typeof AppProcurementRfqRoute
 }
 
 const AppProcurementRouteChildren: AppProcurementRouteChildren = {
+  AppProcurementContractsTendersRoute: AppProcurementContractsTendersRoute,
   AppProcurementRfqRoute: AppProcurementRfqRoute,
 }
 
@@ -1321,3 +1343,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}

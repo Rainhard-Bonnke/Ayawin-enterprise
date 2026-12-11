@@ -34,6 +34,14 @@ export function SettingsPage() {
   const [templateBody, setTemplateBody] = useState(
     "Hello {{customer_name}}, your invoice {{invoice_number}} is due.",
   );
+  const [notificationPreferences, setNotificationPreferences] = useState({
+    overdue_invoice_email: true,
+    daily_sales_email: true,
+    delivery_sms: true,
+    low_stock_alert: true,
+    expiry_alert: true,
+    kra_reminder: false,
+  });
 
   const settingsQuery = useList(
     queryKeys.settings.workspace(user?.id),
@@ -81,6 +89,13 @@ export function SettingsPage() {
     setTemplateSubject(String(first.subject_template || ""));
     setTemplateBody(String(first.message_template || ""));
   }, [templates]);
+
+  useEffect(() => {
+    if (!token) return;
+    void v1Api.platform.notificationPreferences(token)
+      .then((prefs) => setNotificationPreferences((current) => ({ ...current, ...prefs })))
+      .catch(() => undefined);
+  }, [token]);
 
   const filteredWarehouses = warehouseRows.filter((w) =>
     `${w.name} ${w.location} ${w.manager}`.toLowerCase().includes(warehouseQ.toLowerCase()),
@@ -236,25 +251,35 @@ export function SettingsPage() {
                 <CardTitle>Notifications</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <Toggle label="Email when invoice goes overdue" defaultOn />
-                <Toggle label="Email daily sales summary at 18:00 EAT" defaultOn />
-                <Toggle label="SMS driver on delivery assignment" defaultOn />
-                <Toggle label="Alert when stock falls below minimum" defaultOn />
-                <Toggle label="Alert 30 days before product expiry" defaultOn />
-                <Toggle label="Weekly KRA filing reminder" />
+                <Toggle label="Email when invoice goes overdue" checked={notificationPreferences.overdue_invoice_email}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, overdue_invoice_email: checked }))} />
+                <Toggle label="Email daily sales summary at 18:00 EAT" checked={notificationPreferences.daily_sales_email}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, daily_sales_email: checked }))} />
+                <Toggle label="SMS driver on delivery assignment" checked={notificationPreferences.delivery_sms}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, delivery_sms: checked }))} />
+                <Toggle label="Alert when stock falls below minimum" checked={notificationPreferences.low_stock_alert}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, low_stock_alert: checked }))} />
+                <Toggle label="Alert 30 days before product expiry" checked={notificationPreferences.expiry_alert}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, expiry_alert: checked }))} />
+                <Toggle label="Weekly KRA filing reminder" checked={notificationPreferences.kra_reminder}
+                  onCheckedChange={(checked) => setNotificationPreferences((current) => ({ ...current, kra_reminder: checked }))} />
                 <div className="flex flex-wrap gap-2 pt-2">
                   <Button
                     variant="outline"
                     onClick={() => {
-                      void trackEvent({
+                      void (async () => {
+                        if (!token) return;
+                        await v1Api.platform.saveNotificationPreferences(token, notificationPreferences);
+                        await trackEvent({
                         action: "settings_notifications_saved",
                         entityType: "settings",
                         entityId: "notifications",
                         details: { warehouseQ, enabled: true },
                         scenario: "reports",
                         context: { tab: "notifications" },
-                      });
-                      toast.success("Notification settings saved");
+                        });
+                        toast.success("Notification settings saved");
+                      })();
                     }}
                   >
                     Save notifications
@@ -302,10 +327,10 @@ export function SettingsPage() {
                 <CardTitle>Security and Access</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
-                <Toggle label="Require 2FA for admins and accountants" defaultOn />
-                <Toggle label="Log every destructive action" defaultOn />
-                <Toggle label="Restrict modules by role" defaultOn />
-                <Toggle label="Enable password rotation reminders" />
+                <Toggle label="Require 2FA for admins and accountants" checked />
+                <Toggle label="Log every destructive action" checked />
+                <Toggle label="Restrict modules by role" checked />
+                <Toggle label="Enable password rotation reminders" checked={false} />
                 <div className="sm:col-span-2 flex flex-wrap gap-2 pt-2">
                   <Button
                     onClick={() => {
@@ -393,11 +418,11 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Toggle({ label, defaultOn }: { label: string; defaultOn?: boolean }) {
+function Toggle({ label, checked, onCheckedChange }: { label: string; checked?: boolean; onCheckedChange?: (checked: boolean) => void }) {
   return (
     <div className="flex items-center justify-between rounded-md border border-border p-3">
       <span className="text-sm">{label}</span>
-      <Switch defaultChecked={defaultOn} />
+      <Switch checked={checked} onCheckedChange={onCheckedChange} />
     </div>
   );
 }

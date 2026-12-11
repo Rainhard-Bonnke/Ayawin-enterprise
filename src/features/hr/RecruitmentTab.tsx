@@ -9,6 +9,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { TabsContent } from "@/components/ui/tabs";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 
 type RecruitmentRow = Record<string, unknown>;
 type RecruitmentOverview = {
@@ -76,6 +77,17 @@ export function RecruitmentTab({ data }: { data: RecruitmentOverview }) {
               )}
             </TableBody>
           </Table>
+          {data.candidates.length > 0 && (
+            <div className="grid gap-3 md:grid-cols-2">
+              {data.candidates.slice(0, 8).map((candidate) => (
+                <DocumentAttachmentsPanel
+                  key={String(candidate.id)}
+                  documentType="candidate"
+                  documentId={String(candidate.id)}
+                />
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </TabsContent>

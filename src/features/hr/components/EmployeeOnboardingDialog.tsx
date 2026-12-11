@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import {
   Select,
   SelectContent,
@@ -29,6 +30,7 @@ export type EmployeeDocumentDraft = {
 type EmployeeOnboardingDialogProps = {
   open: boolean;
   employeeName: string;
+  employeeId?: string | null;
   onClose: () => void;
   checklist: Record<string, boolean>;
   setChecklist: Dispatch<SetStateAction<Record<string, boolean>>>;
@@ -44,6 +46,7 @@ type EmployeeOnboardingDialogProps = {
 export function EmployeeOnboardingDialog({
   open,
   employeeName,
+  employeeId,
   onClose,
   checklist,
   setChecklist,
@@ -92,6 +95,10 @@ export function EmployeeOnboardingDialog({
               </Button>
             </div>
           </div>
+
+          {employeeId && (
+            <DocumentAttachmentsPanel documentType="employee" documentId={employeeId} />
+          )}
 
           <div className="rounded-md border border-border p-3">
             <div className="mb-3 text-sm font-medium">Documents</div>

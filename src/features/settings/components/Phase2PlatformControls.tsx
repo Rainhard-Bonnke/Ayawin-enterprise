@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/lib/auth";
 import { v1Api } from "@/lib/api-v1";
 import { toast } from "sonner";
+import { importRows } from "@/lib/api-v1";
 
 export function Phase2PlatformControls() {
   const { token } = useAuth();
@@ -29,6 +30,9 @@ export function Phase2PlatformControls() {
     status: "dry_run",
     row_count: "0",
   });
+  const [importType, setImportType] = useState<"customers" | "items" | "attendance">("customers");
+  const [importDryRun, setImportDryRun] = useState(true);
+  const [importReport, setImportReport] = useState<Record<string, unknown> | null>(null);
 
   const reload = useCallback(async () => {
     if (!token) return;
@@ -196,6 +200,58 @@ export function Phase2PlatformControls() {
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="grid gap-2 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <Label htmlFor="import-wizard-type">Template</Label>
+                  <select id="import-wizard-type" className="h-10 w-full rounded-md border px-3 text-sm"
+                    value={importType} onChange={(event) => setImportType(event.target.value as "customers" | "items" | "attendance")}>
+                    <option value="customers">Customers</option>
+                    <option value="items">Items and prices</option>
+                    <option value="attendance">Attendance</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-sm sm:pt-6">
+                  <input type="checkbox" checked={importDryRun} onChange={(event) => setImportDryRun(event.target.checked)} />
+                  Dry run (validate only)
+                </label>
+                <div className="space-y-1">
+                  <Label htmlFor="import-wizard-file">CSV file</Label>
+                  <Input id="import-wizard-file" type="file" accept=".csv,text/csv"
+                    onChange={async (event) => {
+                      if (!token) return;
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const text = await file.text();
+                        const [headerLine, ...lines] = text.split(/\r?\n/).filter(Boolean);
+                        const headers = headerLine.split(",").map((value) => value.trim());
+                        const rows = lines.map((line) => {
+                          const values = line.split(",").map((value) => value.trim());
+                          return Object.fromEntries(headers.map((header, index) => [header, values[index] || ""]));
+                        });
+                        const result = await importRows(token, importType, rows, file.name, importDryRun);
+                        setImportReport({ ...result, dry_run: importDryRun });
+                        await reload();
+                        toast.success(importDryRun ? "Import dry run completed" : "Import applied");
+                      } catch (error) {
+                        toast.error(error instanceof Error ? error.message : "Import failed");
+                      }
+                    }} />
+                </div>
+              </div>
+              {importReport && (
+                <div className="rounded-md border p-3 text-sm">
+                  <p className="font-medium">Validation report</p>
+                  <p>Total: {String(importReport.total)} · Success: {String(importReport.success)} · Errors: {Array.isArray(importReport.errors) ? importReport.errors.length : 0}</p>
+                  {Array.isArray(importReport.errors) && importReport.errors.length > 0 && (
+                    <ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground">
+                      {importReport.errors.slice(0, 20).map((error, index) => (
+                        <li key={index}>{String(error.row)} · {String(error.error)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              <div className="grid gap-2 sm:grid-cols-3">
                 <div>
                   <Label htmlFor="import-type">Import type</Label>
                   <Input
@@ -240,9 +296,23 @@ export function Phase2PlatformControls() {
               </Button>
               <div className="space-y-1">
                 {imports.map((row) => (
-                  <div key={String(row.id)} className="rounded border p-2 text-sm">
-                    {String(row.import_type)} · <StatusBadge status={String(row.status)} /> · Rows{" "}
-                    {String(row.row_count)}
+                  <div key={String(row.id)} className="flex items-center justify-between rounded border p-2 text-sm">
+                    <span>
+                      {String(row.import_type || row.entity_type)} · <StatusBadge status={String(row.status)} /> · Rows{" "}
+                      {String(row.row_count ?? row.total_rows)}
+                    </span>
+                    {String(row.status) !== "rolled_back" && (
+                      <Button size="sm" variant="outline" onClick={async () => {
+                        if (!token) return;
+                        try {
+                          await v1Api.platform.rollbackImportJob(token, String(row.id));
+                          await reload();
+                          toast.success("Import rolled back");
+                        } catch (error) {
+                          toast.error(error instanceof Error ? error.message : "Unable to roll back import");
+                        }
+                      }}>Rollback</Button>
+                    )}
                   </div>
                 ))}
               </div>

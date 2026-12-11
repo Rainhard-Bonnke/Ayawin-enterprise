@@ -37,6 +37,7 @@ import { useEmployeeLifecycle } from "@/features/hr/hooks/useEmployeeLifecycle";
 import { useEmployeeOnboarding } from "@/features/hr/hooks/useEmployeeOnboarding";
 import { useHrPayroll } from "@/features/hr/hooks/useHrPayroll";
 import { useLinkEmployeeAccount } from "@/features/hr/hooks/useLinkEmployeeAccount";
+import { OrganisationStructureTab } from "./OrganisationStructureTab";
 type LifecycleEmployee = { id: string; name: string };
 const HR_TAB_VALUES = [
   "employees",
@@ -44,6 +45,7 @@ const HR_TAB_VALUES = [
   "payroll",
   "recruitment",
   "leave",
+  "organisation",
   "controls",
 ] as const;
 function localDateInputValue(date = new Date()) {
@@ -288,6 +290,7 @@ export function HRPage() {
           <TabsTrigger value="payroll">Payroll</TabsTrigger>
           <TabsTrigger value="recruitment">Recruitment</TabsTrigger>
           <TabsTrigger value="leave">Leave</TabsTrigger>
+          <TabsTrigger value="organisation">Organisation</TabsTrigger>
           <TabsTrigger value="controls">HR Controls</TabsTrigger>
         </TabsList>
 
@@ -331,6 +334,8 @@ export function HRPage() {
 
         <LeaveTab leaveRows={leaveRows} />
 
+        <OrganisationStructureTab />
+
         <TabsContent value="controls" className="mt-4">
           <PhaseGWorkflows employees={apiEmployees} />
         </TabsContent>
@@ -371,6 +376,7 @@ export function HRPage() {
       <EmployeeOnboardingDialog
         open={Boolean(onboardingEmployee)}
         employeeName={onboardingEmployee?.name || ""}
+        employeeId={onboardingEmployee?.id ? String(onboardingEmployee.id) : null}
         onClose={() => setOnboardingEmployee(null)}
         checklist={onboardingChecklist}
         setChecklist={setOnboardingChecklist}

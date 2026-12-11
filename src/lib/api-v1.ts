@@ -1787,6 +1787,24 @@ export const v1Api = {
       apiV1Fetch<Record<string, unknown>>("/sales/analytics/summary", { signal }, token),
   },
   hr: {
+    orgDepartments: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/org/departments", { signal }, token),
+    createOrgDepartment: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/hr/org/departments",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    orgPositions: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/org/positions", { signal }, token),
+    createOrgPosition: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/hr/org/positions",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    orgChart: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/org/chart", { signal }, token),
     employees: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/hr/employees", { signal }, token),
     branches: (token: string, signal?: AbortSignal) =>
@@ -2721,8 +2739,42 @@ export const v1Api = {
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),
+    rollbackImportJob: (token: string, id: string) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/platform/imports/jobs/${encodeURIComponent(id)}/rollback`,
+        { method: "POST" },
+        token,
+      ),
     reminders: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/platform/reminders", { signal }, token),
+    documentAttachments: (token: string, documentType: string, documentId: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(
+        `/platform/documents/${encodeURIComponent(documentType)}/${encodeURIComponent(documentId)}/attachments`,
+        { signal },
+        token,
+      ),
+    uploadDocumentAttachment: (
+      token: string,
+      documentType: string,
+      documentId: string,
+      payload: { fileName: string; contentType: string; byteSize: number; blob: string },
+    ) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/platform/documents/${encodeURIComponent(documentType)}/${encodeURIComponent(documentId)}/attachments`,
+        { method: "POST", body: JSON.stringify(payload) },
+        token,
+      ),
+    downloadDocumentAttachment: (
+      token: string,
+      documentType: string,
+      documentId: string,
+      attachmentId: string,
+    ) =>
+      apiV1FetchBlob(
+        `/platform/documents/${encodeURIComponent(documentType)}/${encodeURIComponent(documentId)}/attachments/${encodeURIComponent(attachmentId)}/download`,
+        {},
+        token,
+      ),
     notifications: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<{ notifications: Record<string, unknown>[]; unread_count: number }>(
         "/platform/notifications",
@@ -2733,6 +2785,14 @@ export const v1Api = {
       apiV1Fetch<Record<string, unknown>>(
         `/platform/notifications/${encodeURIComponent(id)}/read`,
         { method: "POST" },
+        token,
+      ),
+    notificationPreferences: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>>("/platform/notifications/preferences", { signal }, token),
+    saveNotificationPreferences: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/platform/notifications/preferences",
+        { method: "PUT", body: JSON.stringify(body) },
         token,
       ),
     documentRecords: (token: string, signal?: AbortSignal) =>
@@ -3402,6 +3462,7 @@ export async function importRows(
   entityType: "customers" | "items" | "attendance",
   rows: Record<string, unknown>[],
   fileName?: string,
+  dryRun = false,
 ) {
   return apiV1Fetch<{
     job_id: string;
@@ -3413,7 +3474,7 @@ export async function importRows(
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ entity_type: entityType, rows, file_name: fileName }),
+      body: JSON.stringify({ entity_type: entityType, rows, file_name: fileName, dry_run: dryRun }),
     },
     token,
   );

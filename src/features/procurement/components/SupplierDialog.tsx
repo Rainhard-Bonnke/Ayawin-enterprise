@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { BackendSupplier } from "@/lib/api-types";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import {
   procurementSupplierSchema,
   type ProcurementSupplierFormValues,
@@ -142,6 +143,11 @@ export function SupplierDialog({
               error={error("credit_limit")}
             />
           </div>
+          {supplier?.id && (
+            <div className="py-2">
+              <DocumentAttachmentsPanel documentType="supplier" documentId={String(supplier.id)} />
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
               Cancel
