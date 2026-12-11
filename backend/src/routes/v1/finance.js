@@ -2,6 +2,7 @@ const express = require("express");
 const pool = require("../../db");
 const { authenticateErp, requirePermission, getClientIp } = require("../../middleware/erpAuth");
 const { logAudit } = require("../../services/auditService");
+const { persistApprovalRequest } = require("../../services/approvalWorkflowService");
 const gl = require("../../services/glPostingService");
 const { ACCOUNT_CODES } = require("../../services/accountCodes");
 const cashBankAccountService = require("../../services/cashBankAccountService");
@@ -9,6 +10,7 @@ const bankReconciliation = require("../../services/bankReconciliationService");
 const budgetForecast = require("../../services/budgetForecastService");
 const financeClose = require("../../services/financeCloseService");
 const fiscalYears = require("../../services/fiscalYearService");
+const financialControls = require("../../services/financialControlRequestService");
 const { parsePagination } = require("../../lib/queryHelper");
 
 const router = express.Router();
@@ -63,18 +65,109 @@ router.get("/cash-book", requirePermission("finance.view"), async (req, res) => 
   }
 });
 
-router.get("/budget-forecast", requirePermission("finance.view"), async (req, res) => {
+router.get("/petty-cash-replenishments", requirePermission("finance.view"), async (req, res) => {
+  try {
+    return res.json(await financialControls.listRequests(req.user.company_id, "petty_cash_replenishment"));
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to load petty-cash replenishments" });
+  }
+});
+
+router.post("/petty-cash-replenishments", requirePermission("finance.create"), async (req, res) => {
+  try {
+    const request = await financialControls.createRequest({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      requestType: "petty_cash_replenishment",
+      debitAccountId: req.body?.petty_cash_account_id,
+      creditAccountId: req.body?.source_account_id,
+      amount: req.body?.amount,
+      referenceNo: req.body?.reference_no,
+      description: req.body?.description,
+    });
+    return res.status(202).json(request);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to submit petty-cash replenishment" });
+  }
+});
+
+router.get("/budget-forecast", requirePermission("finance.budget_and_forecasting.view"), async (req, res) => {
   try {
     const result = await budgetForecast.getBudgetForecastSnapshot(req.user.company_id, {
       periodStart: req.query.period_start || "2026-01-01",
       periodEnd: req.query.period_end || "2026-12-31",
-      limit: req.query.limit || 4,
+      limit: req.query.limit || 24,
     });
     return res.json(result);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
 });
+
+router.post(
+  "/budget-forecast/:id/submit",
+  requirePermission("finance.budget_and_forecasting.create"),
+  async (req, res) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const lineResult = await client.query(
+        `SELECT id, department, budget, period_start, period_end, status
+         FROM erp_budget_forecast_lines
+         WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+         FOR UPDATE`,
+        [req.params.id, req.user.company_id],
+      );
+      const line = lineResult.rows[0];
+      if (!line) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Budget line not found" });
+      }
+      if (!["draft", "rejected"].includes(line.status)) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: "Only draft or rejected budget lines can be submitted" });
+      }
+      const approvalRequest = await persistApprovalRequest({
+        companyId: req.user.company_id,
+        documentType: "finance.budget",
+        documentId: line.id,
+        requestedBy: req.user.id,
+        amount: Number(line.budget),
+      }, client);
+      if (approvalRequest.status !== "pending") {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: "Budget approval request is not pending" });
+      }
+      const updated = await client.query(
+        `UPDATE erp_budget_forecast_lines
+         SET status='pending_approval', updated_by=$3, updated_at=NOW()
+         WHERE id=$1 AND company_id=$2 AND status IN ('draft','rejected') AND is_deleted=FALSE
+         RETURNING *`,
+        [line.id, req.user.company_id, req.user.id],
+      );
+      if (!updated.rowCount) throw new Error("Budget line changed while submitting for approval");
+      await logAudit({
+        client,
+        companyId: req.user.company_id,
+        userId: req.user.id,
+        entityType: "erp_budget_forecast_lines",
+        entityId: line.id,
+        action: "budget_submitted_for_approval",
+        oldValues: { status: line.status },
+        newValues: { status: "pending_approval", approval_request_id: approvalRequest.id },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers["user-agent"],
+      });
+      await client.query("COMMIT");
+      return res.status(202).json({ line: updated.rows[0], approval_request: approvalRequest });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: error.message || "Unable to submit budget line for approval" });
+    } finally {
+      client.release();
+    }
+  },
+);
 
 router.get("/bank-reconciliations", requirePermission("finance.view"), async (req, res) => {
   return res.json(await bankReconciliation.listReconciliations(req.user.company_id));
@@ -120,17 +213,7 @@ router.post(
         userId: req.user.id,
         reason: req.body?.reason,
       });
-      await logAudit({
-        companyId: req.user.company_id,
-        userId: req.user.id,
-        entityType: "erp_fiscal_periods",
-        entityId: req.params.id,
-        action: "reopen",
-        newValues: { reason: req.body.reason, period },
-        ipAddress: getClientIp(req),
-        userAgent: req.headers["user-agent"],
-      });
-      return res.json(period);
+      return res.status(period.approval_status === "pending" ? 202 : 200).json(period);
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }
@@ -571,7 +654,11 @@ router.post("/fiscal-years/:id/close", requirePermission("finance.approve"), asy
 router.get("/reports/trial-balance", requirePermission("finance.view"), async (req, res) => {
   const periodId = req.query.fiscal_period_id;
   if (!periodId) return res.status(400).json({ error: "fiscal_period_id required" });
-  const rows = await gl.getTrialBalance(req.user.company_id, periodId);
+  const rows = await gl.getTrialBalance(req.user.company_id, periodId, {
+    branchId: req.query.branch_id || null,
+    costCentreId: req.query.cost_centre_id || null,
+    departmentId: req.query.department_id || null,
+  });
   const totals = rows.reduce(
     (acc, r) => ({
       debit: acc.debit + Number(r.closing_debit),

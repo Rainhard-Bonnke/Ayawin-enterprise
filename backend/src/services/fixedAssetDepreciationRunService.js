@@ -142,6 +142,7 @@ async function postFixedAssetDepreciationRun({ companyId, userId, periodStart, p
               residual_value, useful_life_months, status
        FROM erp_fixed_assets
        WHERE company_id = $1 AND is_deleted = FALSE AND status = 'active'
+         AND acquisition_approval_status = 'approved'
          AND acquisition_date <= $2
        ORDER BY acquisition_date, asset_code
        FOR UPDATE`,

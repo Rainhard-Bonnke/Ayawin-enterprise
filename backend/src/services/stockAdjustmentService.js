@@ -4,6 +4,7 @@ const gl = require("./glPostingService");
 const { ACCOUNT_CODES } = require("./accountCodes");
 const { logAudit, assertDifferentUser } = require("./auditService");
 const etimsEvents = require("./etimsEventService");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 function normalizeLines(lines) {
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > 500) throw new Error("Add between 1 and 500 count lines");
@@ -61,7 +62,7 @@ async function create({ companyId, user, warehouseId, date, reason, lines }) {
     const adjustmentNo = await nextAdjustmentNo(client, companyId);
     const header = await client.query(
       `INSERT INTO erp_stock_adjustments (company_id, warehouse_id, adjustment_no, adjustment_date, reason, status, created_by)
-       VALUES ($1,$2,$3,COALESCE($4,CURRENT_DATE),$5,'draft',$6) RETURNING *`,
+       VALUES ($1,$2,$3,COALESCE($4,CURRENT_DATE),$5,'submitted',$6) RETURNING *`,
       [companyId, warehouseId, adjustmentNo, date || null, String(reason).trim().slice(0, 1000), user.id],
     );
     const itemById = new Map(validItems.rows.map((item) => [item.id, item]));
@@ -83,6 +84,18 @@ async function create({ companyId, user, warehouseId, date, reason, lines }) {
     }
     const count = await client.query("SELECT COUNT(*)::int AS n FROM erp_stock_adjustment_lines WHERE company_id = $1 AND adjustment_id = $2", [companyId, header.rows[0].id]);
     if (!Number(count.rows[0].n)) throw new Error("All counted quantities match the system; no adjustment is needed");
+    const amount = await client.query(
+      `SELECT COALESCE(SUM(ABS(quantity_delta) * unit_cost),0) AS value
+       FROM erp_stock_adjustment_lines WHERE company_id=$1 AND adjustment_id=$2 AND is_deleted=FALSE`,
+      [companyId, header.rows[0].id],
+    );
+    await persistApprovalRequest({
+      companyId,
+      documentType: "inventory.stock_adjustment",
+      documentId: String(header.rows[0].id),
+      requestedBy: user.id,
+      amount: Number(amount.rows[0].value || 0),
+    }, client);
     await logAudit({ client, companyId, userId: user.id, entityType: "erp_stock_adjustments", entityId: header.rows[0].id, action: "stock_adjustment_draft_created", newValues: { adjustment_no: adjustmentNo, line_count: Number(count.rows[0].n), reason } });
     await client.query("COMMIT");
     return header.rows[0];
@@ -109,7 +122,12 @@ async function post({ companyId, id, user, note }) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const headerResult = await client.query("SELECT * FROM erp_stock_adjustments WHERE id = $1 AND company_id = $2 AND status = 'draft' AND is_deleted = FALSE FOR UPDATE", [id, companyId]);
+    await assertApprovalComplete({
+      companyId,
+      documentType: "inventory.stock_adjustment",
+      documentId: String(id),
+    }, client);
+    const headerResult = await client.query("SELECT * FROM erp_stock_adjustments WHERE id = $1 AND company_id = $2 AND status = 'approved' AND is_deleted = FALSE FOR UPDATE", [id, companyId]);
     const header = headerResult.rows[0];
     if (!header) throw new Error("Draft adjustment not found");
     assertDifferentUser(header.created_by, user.id);
@@ -168,7 +186,7 @@ async function post({ companyId, id, user, note }) {
 async function cancel({ companyId, id, user, note }) {
   const result = await pool.query(
     `UPDATE erp_stock_adjustments SET status = 'cancelled', review_note = $4
-     WHERE id = $1 AND company_id = $2 AND created_by = $3 AND status = 'draft' AND is_deleted = FALSE RETURNING *`,
+     WHERE id = $1 AND company_id = $2 AND created_by = $3 AND status IN ('draft','rejected') AND is_deleted = FALSE RETURNING *`,
     [id, companyId, user.id, String(note || "Cancelled by preparer").trim().slice(0, 1000)],
   );
   if (!result.rowCount) throw new Error("Only the preparer can cancel their own draft adjustment");

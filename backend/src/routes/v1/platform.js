@@ -51,6 +51,7 @@ const {
   getDueReminders,
 } = require("../../services/notificationReminderService");
 const { importOpeningBalance } = require("../../services/openingBalanceImportService");
+const gl = require("../../services/glPostingService");
 const { applyRlsScope, canAccessRecord } = require("../../services/rowLevelSecurityService");
 const { logAudit } = require("../../services/auditService");
 
@@ -852,15 +853,90 @@ router.get("/reminders/due", requirePermission("notifications.view"), async (req
   }
 });
 
-router.post("/opening-balances/import", requirePermission("finance.edit"), (req, res) => {
+router.get("/notifications", requirePermission("notifications.view"), async (req, res) => {
   try {
+    const unreadOnly = String(req.query?.unread || "false").toLowerCase() === "true";
+    const result = await pool.query(
+      `SELECT * FROM erp_notifications
+       WHERE company_id=$1 AND user_id=$2
+         AND ($3::boolean=FALSE OR unread=TRUE)
+       ORDER BY created_at DESC LIMIT 100`,
+      [req.user.company_id, req.user.id, unreadOnly],
+    );
+    const unread = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM erp_notifications
+       WHERE company_id=$1 AND user_id=$2 AND unread=TRUE`,
+      [req.user.company_id, req.user.id],
+    );
+    return res.json({ notifications: result.rows, unread_count: Number(unread.rows[0].count) });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || "Notifications could not be loaded" });
+  }
+});
+
+router.post("/notifications/:id/read", requirePermission("notifications.view"), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE erp_notifications SET unread=FALSE,read_at=NOW()
+       WHERE company_id=$1 AND user_id=$2 AND id=$3 AND unread=TRUE
+       RETURNING *`,
+      [req.user.company_id, req.user.id, req.params.id],
+    );
+    return result.rowCount ? res.json(result.rows[0]) : res.status(404).json({ error: "Notification not found" });
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Notification could not be marked read" });
+  }
+});
+
+router.post("/opening-balances/import", requirePermission("finance.edit"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
     const result = importOpeningBalance({
       companyId: req.user.company_id,
       rows: req.body?.rows || [],
     });
-    return res.status(201).json(result);
+    const lines = [];
+    for (const entry of result.entries) {
+      const account = await client.query(
+        `SELECT id FROM erp_chart_of_accounts
+         WHERE company_id=$1 AND account_code=$2 AND is_active=TRUE
+           AND is_postable=TRUE AND is_deleted=FALSE`,
+        [req.user.company_id, entry.accountCode],
+      );
+      if (!account.rowCount) throw new Error(`Opening-balance account ${entry.accountCode} was not found`);
+      lines.push({
+        account_id: account.rows[0].id,
+        debit: entry.debit,
+        credit: entry.credit,
+        description: "Opening balance import",
+        cost_centre: null,
+        department: null,
+      });
+    }
+    const journal = await gl.createJournalInTransaction(client, {
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      entryDate: req.body?.entry_date || new Date().toISOString().slice(0, 10),
+      journalType: "opening",
+      source: "opening_balance_import",
+      referenceNo: req.body?.reference_no || "OPENING-BALANCE",
+      description: "Opening balance import",
+      lines,
+      branchId: req.body?.branch_id || null,
+    });
+    await gl.postJournalInTransaction(client, {
+      journalId: journal.id,
+      companyId: req.user.company_id,
+      userId: req.user.id,
+    });
+    await client.query("COMMIT");
+    return res.status(201).json({ ...result, journal_id: journal.id });
   } catch (error) {
+    await client.query("ROLLBACK");
     return res.status(400).json({ error: error.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -1350,10 +1426,46 @@ router.post("/jobs", requirePermission("foundation.edit"), async (req, res) => {
 router.get(
   "/documents/:documentType/:documentId/pdf",
   requirePermission("documents.view"),
-  (_req, res) =>
-    res.status(501).json({
-      error: "Document PDF generation is unavailable until a real document loader is registered",
-    }),
+  async (req, res) => {
+    try {
+      const engine = require("../../services/documentEngine");
+      const payload = await engine.loadDocumentPayload({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        documentId: req.params.documentId,
+        reprint: req.query.copy === "true",
+      });
+      const pdf = await engine.renderDocumentPdf({
+        company: payload.company,
+        documentType: payload.documentType,
+        title: payload.title,
+        number: payload.number,
+        issuedAt: payload.issuedAt,
+        status: payload.status,
+        parties: payload.parties,
+        lines: payload.lines,
+        totals: payload.totals,
+        preparedBy: payload.preparedBy,
+        approvedBy: payload.approvedBy,
+        qrUrl: `${process.env.APP_PUBLIC_URL || "http://localhost:3000"}/api/v1/platform/documents/${encodeURIComponent(payload.documentType)}/${encodeURIComponent(payload.documentId)}/verify`,
+      });
+      const record = await engine.persistFinalDocument({
+        companyId: req.user.company_id,
+        documentType: payload.documentType,
+        documentId: req.params.documentId,
+        documentNumber: payload.number,
+        pdfBuffer: pdf,
+        createdBy: req.user.id,
+        status: payload.status.toLowerCase(),
+      });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `${req.query.download === "true" ? "attachment" : "inline"}; filename="${payload.documentType}-${payload.number}.pdf"`);
+      res.setHeader("X-Document-Sha256", record.sha256);
+      return res.send(pdf);
+    } catch (error) {
+      return res.status(error.statusCode || 400).json({ error: error.message || "Unable to render document" });
+    }
+  },
 );
 
 router.get("/documents", requirePermission("documents.view"), async (req, res) => {
@@ -1363,6 +1475,40 @@ router.get("/documents", requirePermission("documents.view"), async (req, res) =
       documentType: req.query?.document_type || null,
       documentId: req.query?.document_id || null,
     });
+
+    router.get(
+      "/documents/:documentType/:documentId/verify",
+      requirePermission("documents.view"),
+      async (req, res) => {
+        try {
+          const records = await require("../../services/documentEngine").listDocumentRecords({
+            companyId: req.user.company_id,
+            documentType: req.params.documentType,
+            documentId: req.params.documentId,
+          });
+          if (!records.length) return res.status(404).json({ genuine: false, reason: "Unknown document" });
+          const latest = records[0];
+          const { createObjectStorage } = require("../../services/objectStorageService");
+          const stored = await createObjectStorage().get(latest.storage_key);
+          if (!stored) return res.status(404).json({ genuine: false, reason: "Stored document is unavailable" });
+          const crypto = require("crypto");
+          const hash = crypto.createHash("sha256").update(stored).digest("hex");
+          if (hash !== String(latest.sha256).trim()) {
+            return res.status(409).json({ genuine: false, reason: "Stored document is tampered" });
+          }
+          return res.json({
+            genuine: true,
+            document_type: latest.document_type,
+            document_id: latest.document_id,
+            document_number: latest.document_number,
+            sha256: latest.sha256,
+            status: latest.status,
+          });
+        } catch (error) {
+          return res.status(error.statusCode || 400).json({ genuine: false, reason: error.message });
+        }
+      },
+    );
     return res.json(records);
   } catch (error) {
     return mutationError(res, error, "Document records could not be loaded");

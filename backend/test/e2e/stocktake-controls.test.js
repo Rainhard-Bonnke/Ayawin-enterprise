@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { getTestContext, getVendorId, pool } = require("./helpers");
 const stocktakes = require("../../src/services/stocktakeService");
 const procurement = require("../../src/services/procurementService");
+const { ensureApprovalWorkflow, getApprovalRequestForDocument, applyApprovalActionById } = require("../../src/services/approvalWorkflowService");
 
 async function createCountWarehouse(context, code) {
   return pool.query(
@@ -18,6 +19,17 @@ async function receiveQty(context, vendorId, warehouseId, itemId, quantity) {
     companyId: context.companyId, userId: context.userId, vendorId, warehouseId,
     lines: [{ item_id: itemId, quantity, unit_cost: 100 }],
   });
+  const approvalRequest = await getApprovalRequestForDocument({
+    companyId: context.companyId,
+    documentType: "procurement.po_approval",
+    documentId: String(order.id),
+  });
+  await applyApprovalActionById(
+    approvalRequest.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer" },
+    { companyId: context.companyId },
+  );
   await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.userId, poId: order.id });
   const line = (await pool.query(`SELECT id FROM erp_purchase_order_lines WHERE purchase_order_id=$1`, [order.id])).rows[0];
   return procurement.createAndPostGrn({
@@ -52,6 +64,12 @@ test("stocktake requires an independent reviewer before posting variances", asyn
     line_id: line.id,
     counted_quantity: line.item_id === item.rows[0].id ? 2 : Number(line.expected_quantity || 0),
   }));
+  await ensureApprovalWorkflow({
+    companyId: context.companyId,
+    documentType: "inventory.stocktake_variance",
+    name: "Stocktake E2E reviewer",
+    steps: [{ stepOrder: 1, approverType: "user", approverId: context.reviewerId, minAmount: 0 }],
+  });
   await stocktakes.submitStocktake({
     companyId: context.companyId,
     stocktakeId: session.id,

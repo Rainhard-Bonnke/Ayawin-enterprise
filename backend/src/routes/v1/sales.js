@@ -7,6 +7,7 @@ const sales = require("../../services/salesService");
 const arCollections = require("../../services/arCollectionService");
 const customerCredits = require("../../services/customerCreditNoteService");
 const customerReceipts = require("../../services/customerReceiptService");
+const financialControls = require("../../services/financialControlRequestService");
 const { parsePagination } = require("../../lib/queryHelper");
 const PDFDocument = require("pdfkit");
 const QRCode = require("qrcode");
@@ -574,7 +575,10 @@ router.post("/customer-credit-notes", requirePermission("sales.credit_note.creat
 });
 
 router.post("/customer-credit-notes/:id/post", requirePermission("sales.credit_note.approve"), async (req, res) => {
-  try { return res.json(await customerCredits.postCreditNote({ companyId: req.user.company_id, noteId: req.params.id, user: req.user })); }
+  try {
+    const result = await customerCredits.postCreditNote({ companyId: req.user.company_id, noteId: req.params.id, user: req.user });
+    return res.status(result.status === "pending_approval" ? 202 : 200).json(result);
+  }
   catch (error) { return res.status(400).json({ error: error.message || "Unable to post customer credit note" }); }
 });
 
@@ -618,14 +622,14 @@ router.get("/receivables/aging", requirePermission("sales.view"), async (req, re
     `WITH open_invoices AS (
        SELECT inv.id, inv.invoice_no, inv.customer_id, c.name AS customer_name,
          inv.invoice_date, inv.due_date, inv.currency_code, inv.status,
-         inv.total_amount, inv.amount_paid, inv.credited_amount,
-         GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount, 0) AS outstanding,
+         inv.total_amount, inv.amount_paid, inv.credited_amount, inv.written_off_amount,
+         GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount - inv.written_off_amount, 0) AS outstanding,
          GREATEST(CURRENT_DATE - COALESCE(inv.due_date, inv.invoice_date), 0)::int AS days_overdue
        FROM erp_customer_invoices inv
        JOIN erp_customers c ON c.id = inv.customer_id
        WHERE inv.company_id = $1 AND inv.is_deleted = FALSE
          AND inv.status IN ('posted','partial','overdue')
-         AND inv.total_amount > inv.amount_paid + inv.credited_amount
+         AND inv.total_amount > inv.amount_paid + inv.credited_amount + inv.written_off_amount
      )
      SELECT *, CASE
        WHEN days_overdue = 0 THEN 'current'
@@ -645,6 +649,33 @@ router.get("/receivables/aging", requirePermission("sales.view"), async (req, re
     return summary;
   }, { outstanding: 0, current: 0, days_1_30: 0, days_31_60: 0, days_61_90: 0, days_over_90: 0 });
   return res.json({ as_of: new Date().toISOString().slice(0, 10), totals, rows: result.rows });
+});
+
+router.get("/receivables/writeoffs", requirePermission("sales.view"), async (req, res) => {
+  try {
+    return res.json(await financialControls.listRequests(req.user.company_id, "bad_debt_writeoff"));
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to load bad-debt write-offs" });
+  }
+});
+
+router.post("/receivables/writeoffs", requirePermission("sales.create"), async (req, res) => {
+  try {
+    const request = await financialControls.createRequest({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      requestType: "bad_debt_writeoff",
+      invoiceId: req.body?.invoice_id,
+      debitAccountId: req.body?.debit_account_id,
+      creditAccountId: req.body?.credit_account_id,
+      amount: req.body?.amount,
+      referenceNo: req.body?.reference_no,
+      description: req.body?.description,
+    });
+    return res.status(202).json(request);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to submit bad-debt write-off" });
+  }
 });
 
 router.get("/receivables/collection-activities", requirePermission("sales.view"), async (req, res) => {

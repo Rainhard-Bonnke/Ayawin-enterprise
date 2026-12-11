@@ -62,6 +62,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { SalesOrderFormValues } from "@/lib/schemas/sales";
 import { SalesOrdersRegister } from "@/features/sales/components/SalesOrdersRegister";
 import { SalesAnalyticsPanel } from "@/features/sales/components/SalesAnalyticsPanel";
+import { BadDebtWriteoffPanel } from "@/features/sales/components/BadDebtWriteoffPanel";
 
 const SALES_TAB_VALUES = ["orders", "credit"] as const;
 
@@ -345,6 +346,9 @@ export function SalesPage() {
             error={analyticsQuery.error instanceof Error ? analyticsQuery.error.message : null}
             onRetry={() => void analyticsQuery.refetch()}
           />
+          <div className="mt-4">
+            <BadDebtWriteoffPanel />
+          </div>
         </TabsContent>
 
         <TabsContent value="orders">

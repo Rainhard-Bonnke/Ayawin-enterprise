@@ -3,6 +3,12 @@ const pool = require("../../db");
 const { authenticateErp, requirePermission } = require("../../middleware/erpAuth");
 const { logAudit, assertDifferentUser } = require("../../services/auditService");
 const { nextDocumentNo } = require("../../services/documentNumberingService");
+const {
+  persistApprovalRequest,
+  assertApprovalComplete,
+  getApprovalRequestForDocument,
+  applyApprovalActionById,
+} = require("../../services/approvalWorkflowService");
 const { normalizeEmployeePii, decryptEmployeeValue } = require("../../lib/employeePii");
 const employeeLifecycle = require("../../services/employeeLifecycleService");
 const { SCHEDULED_EMPLOYEE_FIELDS } = require("../../services/hrComplianceService");
@@ -309,28 +315,38 @@ async function insertEmployeeClaim({ companyId, employeeId, userId, payload }) {
       || !Number.isFinite(totalAmount) || totalAmount <= 0 || !Number.isInteger(totalAmount * 100)) {
     throw new Error("Provide a valid claim date, description, three-letter currency and positive amount with at most two decimals");
   }
-  const employee = await pool.query(
-    "SELECT 1 FROM erp_employees WHERE id=$1 AND company_id=$2 AND is_active=TRUE AND is_deleted=FALSE",
-    [employeeId, companyId],
-  );
-  if (!employee.rowCount) throw new Error("Employee not found");
-  const result = await pool.query(
-    `INSERT INTO erp_employee_claims (
-       company_id, employee_id, requested_by, claim_date, description,
-       category, currency_code, total_amount, status
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'submitted')
-     RETURNING *`,
-    [companyId, employeeId, userId, claimDate, description, category || "GENERAL", currencyCode, totalAmount],
-  );
-  await logAudit({
-    companyId,
-    userId,
-    entityType: "erp_employee_claims",
-    entityId: result.rows[0].id,
-    action: "employee_claim_submitted",
-    newValues: { employee_id: employeeId, amount: totalAmount, currency_code: currencyCode },
+  return pool.withTenantTransaction(companyId, async (client) => {
+    const employee = await client.query(
+      "SELECT 1 FROM erp_employees WHERE id=$1 AND company_id=$2 AND is_active=TRUE AND is_deleted=FALSE",
+      [employeeId, companyId],
+    );
+    if (!employee.rowCount) throw new Error("Employee not found");
+    const result = await client.query(
+      `INSERT INTO erp_employee_claims (
+         company_id, employee_id, requested_by, claim_date, description,
+         category, currency_code, total_amount, status
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'submitted')
+       RETURNING *`,
+      [companyId, employeeId, userId, claimDate, description, category || "GENERAL", currencyCode, totalAmount],
+    );
+    await persistApprovalRequest({
+      companyId,
+      documentType: "hr.employee_claim",
+      documentId: String(result.rows[0].id),
+      requestedBy: userId,
+      amount: totalAmount,
+    }, client);
+    await logAudit({
+      client,
+      companyId,
+      userId,
+      entityType: "erp_employee_claims",
+      entityId: result.rows[0].id,
+      action: "employee_claim_submitted",
+      newValues: { employee_id: employeeId, amount: totalAmount, currency_code: currencyCode },
+    });
+    return result.rows[0];
   });
-  return result.rows[0];
 }
 
 router.get("/claims", requirePermission("hr.view"), async (req, res) => {
@@ -394,7 +410,9 @@ router.post("/claims/:id/decision", requirePermission("hr.approve"), async (req,
   const decision = String(req.body?.decision || "").toLowerCase();
   const note = typeof req.body?.decision_note === "string" ? req.body.decision_note.trim() : "";
   const paymentReference = typeof req.body?.payment_reference === "string" ? req.body.payment_reference.trim() : "";
-  if (!["approved", "rejected", "paid"].includes(decision)) return res.status(400).json({ error: "decision must be approved, rejected or paid" });
+  if (!["approved", "rejected", "paid"].includes(decision)) {
+    return res.status(400).json({ error: "decision must be approved, rejected or paid" });
+  }
   if (decision === "paid" && !paymentReference) return res.status(400).json({ error: "payment_reference is required to mark a claim paid" });
 
   const client = await pool.connect();
@@ -407,8 +425,51 @@ router.post("/claims/:id/decision", requirePermission("hr.approve"), async (req,
     if (!current.rowCount) throw new Error("Claim not found");
     const claim = current.rows[0];
     assertDifferentUser(claim.requested_by, req.user.id);
-    const validTransition = (claim.status === "submitted" && ["approved", "rejected"].includes(decision))
-      || (claim.status === "approved" && decision === "paid");
+    if (decision === "approved" || decision === "rejected") {
+      if (claim.status !== "submitted") throw new Error(`Cannot transition a ${claim.status} claim to ${decision}`);
+      const request = await getApprovalRequestForDocument({
+        companyId: req.user.company_id,
+        documentType: "hr.employee_claim",
+        documentId: String(req.params.id),
+      }, client);
+      if (!request) throw new Error("Claim approval request not found");
+      const approval = await applyApprovalActionById(
+        request.id,
+        decision === "approved" ? "approve" : "reject",
+        {
+          id: req.user.id,
+          role: req.user.role,
+          position: req.user.position,
+          email: req.user.email,
+        },
+        { companyId: req.user.company_id, comment: note },
+        client,
+      );
+      const updatedClaim = await client.query(
+        "SELECT * FROM erp_employee_claims WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+        [req.params.id, req.user.company_id],
+      );
+      await logAudit({
+        client,
+        companyId: req.user.company_id,
+        userId: req.user.id,
+        entityType: "erp_employee_claims",
+        entityId: req.params.id,
+        action: `employee_claim_${decision}_approval_action`,
+        oldValues: { status: claim.status },
+        newValues: { approval_status: approval.status, status: updatedClaim.rows[0]?.status },
+      });
+      await client.query("COMMIT");
+      return res.json({ ...updatedClaim.rows[0], approval_status: approval.status });
+    }
+    if (decision === "paid") {
+      await assertApprovalComplete({
+        companyId: req.user.company_id,
+        documentType: "hr.employee_claim",
+        documentId: String(req.params.id),
+      }, client);
+    }
+    const validTransition = claim.status === "approved" && decision === "paid";
     if (!validTransition) throw new Error(`Cannot transition a ${claim.status} claim to ${decision}`);
     const updated = await client.query(
       `UPDATE erp_employee_claims
@@ -1036,6 +1097,13 @@ router.post("/me/leave-applications", async (req, res) => {
        RETURNING id,application_no,start_date,end_date,days_requested,status,reason,created_at`,
       [req.user.company_id, employeeId, leaveTypeId, applicationNo, startDate, endDate, daysRequested, reason, req.user.id],
     );
+    await persistApprovalRequest({
+      companyId: req.user.company_id,
+      documentType: "hr.leave_application",
+      documentId: String(inserted.rows[0].id),
+      requestedBy: req.user.id,
+      amount: daysRequested,
+    }, client);
     await logAudit({
       client,
       companyId: req.user.company_id,
@@ -1386,29 +1454,52 @@ router.post("/leave-applications", requirePermission("hr.create"), async (req, r
       .status(400)
       .json({ error: "employee_id, leave_type_id, start_date, end_date required" });
   }
-  const countR = await pool.query(
-    "SELECT COUNT(*)::int AS n FROM erp_leave_applications WHERE company_id = $1",
-    [req.user.company_id],
-  );
-  const applicationNo = `LA-${new Date().getFullYear()}-${String(Number(countR.rows[0].n) + 1).padStart(4, "0")}`;
-  const result = await pool.query(
-    `INSERT INTO erp_leave_applications (
-       company_id, employee_id, leave_type_id, application_no, start_date, end_date,
-       days_requested, reason, created_by
-     ) VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7,1),$8,$9) RETURNING *`,
-    [
-      req.user.company_id,
-      employee_id,
-      leave_type_id,
-      applicationNo,
-      start_date,
-      end_date,
-      days_requested,
-      reason,
-      req.user.id,
-    ],
-  );
-  return res.status(201).json(result.rows[0]);
+  try {
+    const application = await pool.withTenantTransaction(req.user.company_id, async (client) => {
+      const applicationNo = await nextDocumentNo(client, {
+        companyId: req.user.company_id,
+        docType: "erp_leave_applications",
+        prefix: "LA",
+      });
+      const result = await client.query(
+        `INSERT INTO erp_leave_applications (
+           company_id, employee_id, leave_type_id, application_no, start_date, end_date,
+           days_requested, reason, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7,1),$8,$9) RETURNING *`,
+        [
+          req.user.company_id,
+          employee_id,
+          leave_type_id,
+          applicationNo,
+          start_date,
+          end_date,
+          days_requested,
+          reason,
+          req.user.id,
+        ],
+      );
+      await persistApprovalRequest({
+        companyId: req.user.company_id,
+        documentType: "hr.leave_application",
+        documentId: String(result.rows[0].id),
+        requestedBy: req.user.id,
+        amount: Number(days_requested || 1),
+      }, client);
+      await logAudit({
+        client,
+        companyId: req.user.company_id,
+        userId: req.user.id,
+        entityType: "erp_leave_applications",
+        entityId: result.rows[0].id,
+        action: "leave_application_submitted",
+        newValues: { application_no: applicationNo, status: result.rows[0].status },
+      });
+      return result.rows[0];
+    });
+    return res.status(201).json(application);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to submit leave request" });
+  }
 });
 
 router.post(
@@ -1423,54 +1514,30 @@ router.post(
         [req.params.id, req.user.company_id],
       );
       if (!app.rowCount) throw new Error("Application not found");
-      assertDifferentUser(app.rows[0].created_by, req.user.id);
-
-      const leaveType = await client.query(
-        "SELECT is_paid FROM erp_leave_types WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
-        [app.rows[0].leave_type_id, req.user.company_id],
+      const request = await getApprovalRequestForDocument({
+        companyId: req.user.company_id,
+        documentType: "hr.leave_application",
+        documentId: String(req.params.id),
+      }, client);
+      if (!request) throw new Error("Leave approval request not found");
+      const approval = await applyApprovalActionById(
+        request.id,
+        "approve",
+        {
+          id: req.user.id,
+          role: req.user.role,
+          position: req.user.position,
+          email: req.user.email,
+        },
+        { companyId: req.user.company_id, comment: String(req.body?.note || "").trim() },
+        client,
       );
-      if (!leaveType.rowCount) throw new Error("Leave type no longer exists");
-      const rule = await client.query(
-        `SELECT paid_leave_requires_balance,minimum_balance_days
-         FROM erp_payroll_leave_rules
-         WHERE company_id=$1 AND leave_type_id=$2 AND is_active=TRUE
-           AND effective_from <= $3::date
-         ORDER BY effective_from DESC LIMIT 1`,
-        [req.user.company_id, app.rows[0].leave_type_id, app.rows[0].start_date],
+      const updated = await client.query(
+        "SELECT status,approved_by,approved_at FROM erp_leave_applications WHERE id=$1 AND company_id=$2",
+        [req.params.id, req.user.company_id],
       );
-      const requiresBalance = rule.rows[0]?.paid_leave_requires_balance ?? true;
-      const minimumBalance = Number(rule.rows[0]?.minimum_balance_days ?? 0);
-      if (leaveType.rows[0].is_paid && requiresBalance) {
-        const balance = await client.query(
-          `SELECT id,balance_days FROM erp_leave_balances
-           WHERE employee_id=$1 AND leave_type_id=$2 AND company_id=$3 AND is_deleted=FALSE
-           FOR UPDATE`,
-          [app.rows[0].employee_id, app.rows[0].leave_type_id, req.user.company_id],
-        );
-        if (!balance.rowCount) throw new Error("No leave balance is configured for this employee and leave type");
-        const remainingBalance = Number(balance.rows[0].balance_days) - Number(app.rows[0].days_requested);
-        if (remainingBalance < minimumBalance) {
-          throw new Error(`The employee must retain at least ${minimumBalance} leave days after approval`);
-        }
-        await client.query(
-          `UPDATE erp_leave_balances SET balance_days=balance_days-$3,updated_at=NOW(),updated_by=$4
-           WHERE id=$1 AND company_id=$2`,
-          [balance.rows[0].id, req.user.company_id, app.rows[0].days_requested, req.user.id],
-        );
-      }
-
-      await client.query(
-        `UPDATE erp_leave_applications SET status = 'approved', approved_by = $3, approved_at = NOW(), updated_at = NOW()
-       WHERE id = $1 AND company_id = $2`,
-        [req.params.id, req.user.company_id, req.user.id],
-      );
-
-      await logAudit({ client, companyId: req.user.company_id, userId: req.user.id,
-        entityType: "erp_leave_applications", entityId: req.params.id, action: "leave_application_approved",
-        newValues: { status: "approved", days_requested: Number(app.rows[0].days_requested) } });
-
       await client.query("COMMIT");
-      return res.json({ ok: true });
+      return res.json({ ok: true, approval_status: approval.status, ...updated.rows[0] });
     } catch (err) {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: err.message });

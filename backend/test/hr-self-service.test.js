@@ -24,6 +24,7 @@ test("employee self-service exposes leave balances and encashments", async (t) =
   if (!leaveType.rowCount) return t.skip("Requires an active leave type");
 
   const selfUserId = crypto.randomUUID();
+  const reviewerId = crypto.randomUUID();
   const selfEmail = `leave-balance-${unique.toLowerCase()}@example.test`;
   const selfUsername = `leave-balance-${unique.toLowerCase()}`;
   const employeeCode = `LEAVE-${unique}`;
@@ -86,9 +87,15 @@ test("employee self-service exposes leave balances and encashments", async (t) =
     await new Promise((resolve) => server.close(resolve));
     if (employeeId) {
       await pool.query("DELETE FROM erp_leave_balances WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
+      await pool.query("DELETE FROM erp_payslips WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
       await pool.query("DELETE FROM erp_employees WHERE id=$1 AND company_id=$2", [employeeId, admin.company_id]);
     }
+    await pool.query("DELETE FROM erp_approval_actions WHERE company_id=$1 AND (actor_id=$2 OR delegated_from=$2 OR delegated_to=$2)", [admin.company_id, selfUserId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, selfUserId]);
+    await pool.query("DELETE FROM erp_approval_actions WHERE company_id=$1 AND (actor_id=$2 OR delegated_from=$2 OR delegated_to=$2)", [admin.company_id, reviewerId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, reviewerId]);
     await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [selfUserId, admin.company_id]);
+    await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [reviewerId, admin.company_id]);
   }
 });
 
@@ -105,6 +112,7 @@ test("employee self-service isolates records, submits leave, and exposes release
   if (!leaveType.rowCount) return t.skip("Requires an active leave type");
 
   const selfUserId = crypto.randomUUID();
+  const reviewerId = crypto.randomUUID();
   const selfEmail = `self-service-${unique.toLowerCase()}@example.test`;
   const selfUsername = `self-service-${unique.toLowerCase()}`;
   const employeeCode = `SELF-${unique}`;
@@ -117,10 +125,17 @@ test("employee self-service isolates records, submits leave, and exposes release
   const authHeaders = (token) => ({ Authorization: `Bearer ${token}`, "Content-Type": "application/json" });
 
   try {
+    const hrRole = await pool.query(
+      `SELECT id FROM erp_roles WHERE company_id=$1 AND name='HR Officer' LIMIT 1`,
+      [admin.company_id],
+    );
+    if (!hrRole.rowCount) return t.skip("Requires the HR Officer role template");
     await pool.query(
       `INSERT INTO erp_users (id,company_id,role_id,username,email,full_name,status,created_by)
-       VALUES ($1,$2,$3,$4,$5,'Self Service Test Employee','active',$6)`,
-      [selfUserId, admin.company_id, admin.role_id, selfUsername, selfEmail, admin.id],
+       VALUES ($1,$2,$3,$4,$5,'Self Service Test Employee','active',$6),
+              ($7,$2,$8,$9,$10,'Self Service HR Reviewer','active',$6)`,
+      [selfUserId, admin.company_id, admin.role_id, selfUsername, selfEmail, admin.id,
+       reviewerId, hrRole.rows[0].id, `self-reviewer-${unique.toLowerCase()}`, `self-reviewer-${unique.toLowerCase()}@example.test`],
     );
     const employee = await pool.query(
       `INSERT INTO erp_employees
@@ -211,7 +226,7 @@ test("employee self-service isolates records, submits leave, and exposes release
 
     const approve = await fetch(`${baseUrl}/hr/leave-applications/${leaveApplicationId}/approve`, {
       method: "POST",
-      headers: authHeaders(tokenService.generateAccessToken(admin)),
+      headers: authHeaders(tokenService.generateAccessToken(await userService.findUserById(reviewerId))),
     });
     assert.equal(approve.status, 200, await approve.text());
     const remaining = await pool.query(
@@ -251,8 +266,14 @@ test("employee self-service isolates records, submits leave, and exposes release
     if (employeeId) {
       await pool.query("DELETE FROM erp_attendance WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
       await pool.query("DELETE FROM erp_leave_balances WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
+      await pool.query("DELETE FROM erp_payslips WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
       await pool.query("DELETE FROM erp_employees WHERE id=$1 AND company_id=$2", [employeeId, admin.company_id]);
     }
+    await pool.query("DELETE FROM erp_approval_actions WHERE company_id=$1 AND (actor_id=$2 OR delegated_from=$2 OR delegated_to=$2)", [admin.company_id, selfUserId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, selfUserId]);
+    await pool.query("DELETE FROM erp_approval_actions WHERE company_id=$1 AND (actor_id=$2 OR delegated_from=$2 OR delegated_to=$2)", [admin.company_id, reviewerId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, reviewerId]);
     await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [selfUserId, admin.company_id]);
+    await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [reviewerId, admin.company_id]);
   }
 });

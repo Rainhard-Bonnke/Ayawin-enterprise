@@ -11,7 +11,6 @@ describe("useHrPayrollActions", () => {
   it("uses mutations for payroll lifecycle actions and refreshes runs and detail", async () => {
     let revision = 0;
     const create = vi.spyOn(v1Api.hr, "createPayrollRun").mockImplementation(async () => { revision += 1; return { id: "run-1", payroll_month: "2026-10", status: "draft" }; });
-    const approve = vi.spyOn(v1Api.hr, "approvePayrollRun").mockImplementation(async () => { revision += 1; return {}; });
     const lock = vi.spyOn(v1Api.hr, "lockPayrollRun").mockImplementation(async () => { revision += 1; return {}; });
     const post = vi.spyOn(v1Api.hr, "postPayrollRun").mockImplementation(async () => { revision += 1; return { ok: true }; });
     const release = vi.spyOn(v1Api.hr, "releasePayrollRun").mockImplementation(async () => { revision += 1; return {}; });
@@ -28,20 +27,18 @@ describe("useHrPayrollActions", () => {
     await waitFor(() => expect(result.current.detail.data).toBe(0));
     await act(async () => {
       await result.current.actions.createRun.mutateAsync("2026-10");
-      await result.current.actions.approveRun.mutateAsync(undefined);
       await result.current.actions.lockRun.mutateAsync(undefined);
       await result.current.actions.postRun.mutateAsync(undefined);
       await result.current.actions.releaseRun.mutateAsync(undefined);
     });
-    await waitFor(() => expect(result.current.runs.data).toBe(5));
-    await waitFor(() => expect(result.current.detail.data).toBe(5));
+    await waitFor(() => expect(result.current.runs.data).toBe(4));
+    await waitFor(() => expect(result.current.detail.data).toBe(4));
     expect(create).toHaveBeenCalledWith("token", "2026-10");
-    expect(approve).toHaveBeenCalledWith("token", "run-1");
     expect(lock).toHaveBeenCalledWith("token", "run-1");
     expect(post).toHaveBeenCalledWith("token", "run-1");
     expect(release).toHaveBeenCalledWith("token", "run-1");
-    expect(runReads).toBeGreaterThanOrEqual(6);
-    expect(detailReads).toBeGreaterThanOrEqual(5);
+    expect(runReads).toBeGreaterThanOrEqual(5);
+    expect(detailReads).toBeGreaterThanOrEqual(4);
     client.clear();
   });
 });

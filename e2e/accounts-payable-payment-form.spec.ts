@@ -48,7 +48,7 @@ test("supplier payment validates its allocation and submits with an idempotency 
   await page.getByLabel("Amount allocated to SUP-001").fill("25.00");
   await page.getByLabel("Bank reference").fill("BANK-REF-001");
   await page.getByRole("button", { name: "Create payment draft" }).click();
-  await expect(page.getByText("Payment draft PAY-001 created.")).toBeVisible();
+  await expect(page.getByText("Payment draft PAY-001 submitted for approval. Posting unlocks after approval.")).toBeVisible();
   expect(idempotencyKey).toBeTruthy();
   expect(requestBody).toMatchObject({
     vendor_id: "supplier-1", bank_account_id: "bank-1", payment_method: "bank",

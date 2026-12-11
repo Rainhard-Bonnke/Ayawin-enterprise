@@ -79,7 +79,7 @@ async function collectBusinessSnapshot(companyId, user) {
   if (hasPermission(user, "finance.view")) {
     const result = await pool.query(
       `SELECT
-        COALESCE((SELECT SUM(GREATEST(total_amount - amount_paid - credited_amount,0)) FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('posted','partial','overdue')), 0) AS ar_outstanding,
+        COALESCE((SELECT SUM(GREATEST(total_amount - amount_paid - credited_amount - written_off_amount,0)) FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('posted','partial','overdue')), 0) AS ar_outstanding,
         COALESCE((SELECT COUNT(*)::int FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status = 'overdue'), 0) AS overdue_invoices,
         COALESCE((SELECT SUM(total_amount) FROM erp_purchase_orders WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('approved','sent','partial','received')), 0) AS open_payables`,
       [companyId],

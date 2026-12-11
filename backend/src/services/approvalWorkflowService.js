@@ -1,4 +1,5 @@
 const pool = require("../db");
+const leaveApproval = require("./leaveApprovalService");
 
 async function withCompanyDb(companyId, db, work) {
   if (db === pool && typeof pool.withTenantTransaction === "function") {
@@ -33,6 +34,159 @@ const DEFAULT_WORKFLOWS = Object.freeze({
     steps: [
       { order: 1, approver: { type: "role", value: "Procurement Officer" }, minAmount: 0, maxAmount: null, mode: "sequential" },
       { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 250000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "procurement.requisition": {
+    name: "Purchase requisition approval",
+    documentType: "procurement.requisition",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Procurement Officer" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 250000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "procurement.rfq_award": {
+    name: "RFQ award approval",
+    documentType: "procurement.rfq_award",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Procurement Officer" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 250000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.supplier_payment_batch": {
+    name: "Supplier payment batch approval",
+    documentType: "finance.supplier_payment_batch",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.expense_claim": {
+    name: "Expense claim approval",
+    documentType: "finance.expense_claim",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "hr.leave_application": {
+    name: "Leave application approval",
+    documentType: "hr.leave_application",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "HR Officer" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "hr.employee_claim": {
+    name: "Employee claim approval",
+    documentType: "hr.employee_claim",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "HR Officer" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 25000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "inventory.stock_adjustment": {
+    name: "Stock adjustment approval",
+    documentType: "inventory.stock_adjustment",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Storekeeper" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 50000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "inventory.stocktake_variance": {
+    name: "Stocktake variance approval",
+    documentType: "inventory.stocktake_variance",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Storekeeper" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 50000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "inventory.transfer_discrepancy": {
+    name: "Transfer discrepancy approval",
+    documentType: "inventory.transfer_discrepancy",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Storekeeper" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 50000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.budget": {
+    name: "Budget approval",
+    documentType: "finance.budget",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.asset_acquisition": {
+    name: "Asset acquisition approval",
+    documentType: "finance.asset_acquisition",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.asset_disposal": {
+    name: "Asset disposal approval",
+    documentType: "finance.asset_disposal",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.period_reopen": {
+    name: "Period reopen approval",
+    documentType: "finance.period_reopen",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Owner" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "sales.price_override": {
+    name: "Price override approval",
+    documentType: "sales.price_override",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Sales Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Finance Manager" }, minAmount: 10000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "sales.return_authorisation": {
+    name: "Sales return authorisation approval",
+    documentType: "sales.return_authorisation",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Sales Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "sales.bad_debt_writeoff": {
+    name: "Bad-debt write-off approval",
+    documentType: "sales.bad_debt_writeoff",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Owner" }, minAmount: 100000, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.petty_cash_replenishment": {
+    name: "Petty cash replenishment approval",
+    documentType: "finance.petty_cash_replenishment",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
+  "finance.cheque_issue": {
+    name: "Cheque issue approval",
+    documentType: "finance.cheque_issue",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
     ],
   },
   "finance.journal_post": {
@@ -158,6 +312,8 @@ async function loadActiveApprovalWorkflow(companyId, documentType, db) {
       mode: step.mode,
       requireAll: step.require_all,
       escalationDays: step.escalation_days,
+      escalationApproverType: step.escalation_approver_type,
+      escalationApproverId: step.escalation_approver_id,
       escalationApprover: step.escalation_approver_type
         ? { type: step.escalation_approver_type, value: step.escalation_approver_id }
         : null,
@@ -170,9 +326,14 @@ async function persistApprovalRequest(input, db = pool) {
   if (db === pool) {
     return withCompanyDb(input.companyId, db, (client) => persistApprovalRequest(input, client));
   }
+  await db.query(
+    "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
+    [String(input.companyId), `${input.documentType}:${input.documentId}`],
+  );
   const existing = await db.query(
     `SELECT * FROM erp_approval_requests
      WHERE company_id=$1 AND document_type=$2 AND document_id=$3
+       AND status IN ('pending','approved')
      ORDER BY requested_at DESC LIMIT 1`,
     [input.companyId, input.documentType, input.documentId],
   );
@@ -323,6 +484,30 @@ async function listApprovalWorkflows(companyId, db = pool) {
       })),
     });
   }
+  const configuredTypes = new Set(result.map((workflow) => workflow.documentType));
+  for (const workflow of Object.values(DEFAULT_WORKFLOWS)) {
+    if (configuredTypes.has(workflow.documentType)) continue;
+    result.push({
+      id: null,
+      companyId,
+      documentType: workflow.documentType,
+      name: workflow.name,
+      active: true,
+      steps: workflow.steps.map((step) => ({
+        stepOrder: step.order,
+        approverType: step.approver.type,
+        approverId: step.approver.value,
+        minAmount: Number(step.minAmount ?? 0),
+        maxAmount: step.maxAmount == null ? null : Number(step.maxAmount),
+        mode: step.mode || "sequential",
+        requireAll: step.requireAll !== false,
+        escalationDays: step.escalationDays ?? null,
+        escalationApproverType: step.escalationApprover?.type ?? null,
+        escalationApproverId: step.escalationApprover?.value ?? null,
+      })),
+    });
+  }
+  result.sort((left, right) => left.documentType.localeCompare(right.documentType));
   return result;
   });
 }
@@ -348,6 +533,237 @@ async function getApprovalRequestForDocument({ companyId, documentType, document
     );
     return mapApprovalRow(result.rows[0]);
   });
+}
+
+async function assertApprovalComplete({ companyId, documentType, documentId }, db = pool) {
+  const request = await getApprovalRequestForDocument({ companyId, documentType, documentId }, db);
+  if (!request || request.status !== "approved") {
+    const error = new Error(`Approval is required before ${documentType} can proceed`);
+    error.code = "APPROVAL_REQUIRED";
+    error.statusCode = 409;
+    throw error;
+  }
+  return request;
+}
+
+async function applyApprovedDocumentTransition(client, request, actorId) {
+  const actionComment = request.actions?.at(-1)?.comment || null;
+  if (request.status === "approved" && request.documentType === "sales.discount") {
+    const result = await client.query(
+      `UPDATE erp_sales_orders
+       SET discount_approval_status='approved',discount_approved_by=$3,discount_approved_at=NOW(),
+           discount_approval_reason=$4,updated_by=$3,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND status='draft' AND discount_approval_status='pending'`,
+      [request.documentId, request.companyId, actorId, actionComment],
+    );
+    if (!result.rowCount) throw new Error("Sales order is no longer awaiting discount approval");
+    return;
+  }
+  if (request.status === "approved" && request.documentType === "sales.credit_override") {
+    const result = await client.query(
+      `UPDATE erp_sales_orders
+       SET credit_override_approved_by=$3,credit_override_reason=$4,credit_override_approved_at=NOW(),
+           credit_override_expires_at=NOW()+INTERVAL '1 hour',updated_by=$3,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND status='draft'`,
+      [request.documentId, request.companyId, actorId, actionComment],
+    );
+    if (!result.rowCount) throw new Error("Sales order is no longer awaiting credit override approval");
+    return;
+  }
+  if (request.documentType === "procurement.rfq_award") {
+    if (request.status === "approved") {
+      const awarded = await client.query(
+        `UPDATE erp_rfq_quotes
+         SET status='awarded',awarded_by=$3,awarded_at=NOW()
+         WHERE id=$1 AND company_id=$2 AND status='submitted'
+         RETURNING rfq_id,vendor_id`,
+        [request.documentId, request.companyId, actorId],
+      );
+      if (!awarded.rowCount) throw new Error("RFQ quote is no longer awaiting award approval");
+      await client.query(
+        `UPDATE erp_rfq_quotes SET status='rejected'
+         WHERE rfq_id=$1 AND company_id=$2 AND id<>$3`,
+        [awarded.rows[0].rfq_id, request.companyId, request.documentId],
+      );
+      await client.query(
+        `UPDATE erp_rfq_participants SET status='awarded'
+         WHERE rfq_id=$1 AND company_id=$2 AND vendor_id=$3`,
+        [awarded.rows[0].rfq_id, request.companyId, awarded.rows[0].vendor_id],
+      );
+      const header = await client.query(
+        `UPDATE erp_rfq_headers SET status='awarded',updated_at=NOW(),updated_by=$3
+         WHERE id=$1 AND company_id=$2 AND status IN ('sent','open')`,
+        [awarded.rows[0].rfq_id, request.companyId, actorId],
+      );
+      if (!header.rowCount) throw new Error("RFQ is no longer open for award");
+    } else if (request.status === "rejected") {
+      const rejected = await client.query(
+        `UPDATE erp_rfq_quotes SET status='rejected'
+         WHERE id=$1 AND company_id=$2 AND status='submitted'`,
+        [request.documentId, request.companyId],
+      );
+      if (!rejected.rowCount) throw new Error("RFQ quote is no longer awaiting award approval");
+    }
+    return;
+  }
+  if (request.documentType === "finance.period_reopen") {
+    if (request.status === "approved") {
+      const reopened = await client.query(
+        `UPDATE erp_fiscal_periods
+         SET status='open',closed_at=NULL,closed_by=NULL,updated_at=NOW()
+         WHERE id=$1 AND company_id=$2 AND status='closed'`,
+        [request.documentId, request.companyId],
+      );
+      if (!reopened.rowCount) throw new Error("Fiscal period is no longer closed");
+    }
+    return;
+  }
+  if (request.documentType === "inventory.stocktake_variance") {
+    if (request.status === "rejected") {
+      const rejected = await client.query(
+        `UPDATE erp_stocktake_sessions
+         SET status='rejected',reviewed_at=NOW(),reviewed_by=$3,review_note=$4,updated_at=NOW()
+         WHERE id=$1 AND company_id=$2 AND status='submitted'`,
+        [request.documentId, request.companyId, actorId, actionComment],
+      );
+      if (!rejected.rowCount) throw new Error("Stocktake is no longer awaiting variance approval");
+    }
+    return;
+  }
+  if (request.documentType === "finance.expense_claim") {
+    await require("./expenseClaimService").applyApprovalTransition({
+      client,
+      request,
+      actorId,
+    });
+    return;
+  }
+  if (["sales.bad_debt_writeoff", "finance.petty_cash_replenishment"].includes(request.documentType)) {
+    await require("./financialControlRequestService").applyApprovalTransition({
+      client,
+      request,
+      actorId,
+    });
+    return;
+  }
+  if (request.documentType === "finance.budget") {
+    const status = request.status === "approved"
+      ? "approved"
+      : request.status === "rejected" ? "rejected"
+        : request.status === "returned_for_changes" ? "draft" : null;
+    if (!status) return;
+    const result = await client.query(
+      `UPDATE erp_budget_forecast_lines
+       SET status=$3, updated_by=$4, updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND status='pending_approval' AND is_deleted=FALSE`,
+      [request.documentId, request.companyId, status, actorId],
+    );
+    if (!result.rowCount) throw new Error("Budget line is no longer awaiting approval");
+    return;
+  }
+  if (request.documentType === "finance.asset_acquisition") {
+    const approvalStatus = request.status === "approved"
+      ? "approved"
+      : ["rejected", "returned_for_changes"].includes(request.status) ? "rejected" : null;
+    if (!approvalStatus) return;
+    const result = await client.query(
+      `UPDATE erp_fixed_assets
+       SET acquisition_approval_status=$3, updated_by=$4, updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND acquisition_approval_status='pending' AND is_deleted=FALSE`,
+      [request.documentId, request.companyId, approvalStatus, actorId],
+    );
+    if (!result.rowCount) throw new Error("Fixed asset is no longer awaiting acquisition approval");
+    return;
+  }
+  if (request.documentType === "finance.asset_disposal") {
+    const approvalStatus = request.status === "approved"
+      ? "approved"
+      : ["rejected", "returned_for_changes"].includes(request.status) ? "rejected" : null;
+    if (!approvalStatus) return;
+    const approved = approvalStatus === "approved";
+    const result = await client.query(
+      `UPDATE erp_fixed_assets
+       SET status=CASE WHEN $3::boolean THEN 'disposed' ELSE status END,
+           disposal_approval_status=$4,
+           notes=CASE WHEN $3::boolean
+             THEN CONCAT_WS(E'\\n', NULLIF(notes,''), pending_disposal->>'note')
+             ELSE notes END,
+           disposal_details=CASE WHEN $3::boolean THEN pending_disposal ELSE disposal_details END,
+           pending_disposal=CASE WHEN $3::boolean THEN NULL ELSE pending_disposal END,
+           updated_by=$5, updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND status='active'
+         AND disposal_approval_status='pending' AND is_deleted=FALSE`,
+      [request.documentId, request.companyId, approved, approvalStatus, actorId],
+    );
+    if (!result.rowCount) throw new Error("Fixed asset is no longer awaiting disposal approval");
+    return;
+  }
+  if (request.documentType === "hr.leave_application") {
+    if (request.status === "approved") {
+      await leaveApproval.approveLeaveApplication({
+        client,
+        companyId: request.companyId,
+        applicationId: request.documentId,
+        userId: actorId,
+      });
+    } else if (request.status === "rejected") {
+      await leaveApproval.rejectLeaveApplication({
+        client,
+        companyId: request.companyId,
+        applicationId: request.documentId,
+        userId: actorId,
+        comment: request.actions?.at(-1)?.comment,
+      });
+    }
+    return;
+  }
+  const transitions = {
+    "procurement.po_approval": {
+      approved: `UPDATE erp_purchase_orders SET status='approved', updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
+      rejected: `UPDATE erp_purchase_orders SET status='rejected', updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
+    },
+    "procurement.requisition": {
+      approved: `UPDATE erp_purchase_requisitions SET status='approved', updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
+      rejected: `UPDATE erp_purchase_requisitions SET status='rejected', updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
+    },
+    "inventory.stock_adjustment": {
+      approved: `UPDATE erp_stock_adjustments SET status='approved', reviewed_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted') AND is_deleted=FALSE`,
+      rejected: `UPDATE erp_stock_adjustments SET status='rejected', reviewed_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted') AND is_deleted=FALSE`,
+    },
+    "hr.employee_claim": {
+      approved: `UPDATE erp_employee_claims
+                 SET status='approved', decision_note=$4, reviewed_by=$3, reviewed_at=NOW(), updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='submitted' AND is_deleted=FALSE`,
+      rejected: `UPDATE erp_employee_claims
+                 SET status='rejected', decision_note=$4, reviewed_by=$3, reviewed_at=NOW(), updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='submitted' AND is_deleted=FALSE`,
+    },
+    "payroll.run_approval": {
+      approved: `UPDATE erp_payroll_runs
+                 SET status='approved', approved_by=$3, approved_at=NOW(), updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='calculated'`,
+      rejected: `UPDATE erp_payroll_runs SET status='rejected', updated_by=$3, updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='calculated'`,
+    },
+  };
+  const sql = transitions[request.documentType]?.[request.status];
+  if (!sql) return;
+  const lastAction = request.actions?.at(-1);
+  const values = [request.documentId, request.companyId, actorId];
+  if (request.documentType === "hr.employee_claim") values.push(lastAction?.comment || null);
+  const result = await client.query(sql, values);
+  if (result.rowCount === 0) {
+    const error = new Error(`Approved ${request.documentType} document was not found or is no longer awaiting approval`);
+    error.code = "APPROVAL_DOCUMENT_STATE_CONFLICT";
+    error.statusCode = 409;
+    throw error;
+  }
 }
 
 function canApproveRequest(request, actor) {
@@ -475,6 +891,7 @@ async function applyApprovalActionById(id, action, actor, options = {}, db = poo
     if (recordedAction.rows.length === 0) {
       throw new Error("This actor has already recorded that action on the current approval step");
     }
+    await applyApprovedDocumentTransition(client, saved.rows[0] && mapApprovalRow(saved.rows[0]), actor.id);
     if (ownsClient) await client.query("COMMIT");
     return mapApprovalRow(saved.rows[0]);
   } catch (error) {
@@ -791,6 +1208,7 @@ module.exports = {
   listApprovalWorkflows,
   getApprovalRequest,
   getApprovalRequestForDocument,
+  assertApprovalComplete,
   canApproveRequest,
   applyApprovalAction,
   applyApprovalActionById,

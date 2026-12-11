@@ -16,7 +16,6 @@ const order: ProcurementOrderRow = {
 
 describe("PurchaseOrdersTable", () => {
   it("renders purchase order details and delegates receiving", () => {
-    const onApprove = vi.fn();
     const onReceive = vi.fn();
     render(
       <PurchaseOrdersTable
@@ -27,7 +26,6 @@ describe("PurchaseOrdersTable", () => {
         totalItems={1}
         pageSize={5}
         onPageChange={vi.fn()}
-        onApprove={onApprove}
         onReceive={onReceive}
         query=""
         onQueryChange={vi.fn()}
@@ -51,7 +49,6 @@ describe("PurchaseOrdersTable", () => {
       totalItems: 0,
       pageSize: 5,
       onPageChange: vi.fn(),
-      onApprove: vi.fn(),
       onReceive: vi.fn(),
       query: "",
       onQueryChange: vi.fn(),
@@ -65,5 +62,30 @@ describe("PurchaseOrdersTable", () => {
 
     rerender(<PurchaseOrdersTable {...props} loading={false} />);
     expect(screen.queryByText("No purchase orders match your filters.")).not.toBeNull();
+  });
+
+  it("does not allow a pending purchase order to be approved or received outside the inbox", () => {
+    const pendingOrder = { ...order, status: "Pending Approval" as const };
+    render(
+      <PurchaseOrdersTable
+        orders={[pendingOrder]}
+        loading={false}
+        page={1}
+        totalPages={1}
+        totalItems={1}
+        pageSize={5}
+        onPageChange={vi.fn()}
+        onReceive={vi.fn()}
+        query=""
+        onQueryChange={vi.fn()}
+        status="all"
+        onStatusChange={vi.fn()}
+        sort="date"
+        onSortChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Receive" }).at(-1)?.hasAttribute("disabled")).toBe(true);
   });
 });

@@ -13,6 +13,13 @@ class LocalObjectStorage {
   async getSignedUrl(key, expiresSeconds = 300) {
     return { url: `/api/v1/storage/files/${encodeURIComponent(key)}?expires=${Date.now() + expiresSeconds * 1000}`, expiresSeconds };
   }
+  async get(key) {
+    const target = path.resolve(this.root, key);
+    return fs.readFile(target).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  }
 }
 
 class S3ObjectStorage {
@@ -41,6 +48,12 @@ class S3ObjectStorage {
   async getSignedUrl(key, expiresSeconds = 300) {
     const url = await this.getSignedUrl(this.client, new this.GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: expiresSeconds });
     return { url, expiresSeconds };
+  }
+  async get(key) {
+    const response = await this.client.send(new this.GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    const chunks = [];
+    for await (const chunk of response.Body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(chunks);
   }
 }
 

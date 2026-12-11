@@ -217,7 +217,7 @@ router.post("/adjustment-journals/:id/post", requirePermission("procurement.appr
   try {
     const result = await stockAdjustments.post({ companyId: req.user.company_id, id: req.params.id, user: req.user, note: req.body?.note });
     return res.json(result);
-  } catch (error) { return res.status(400).json({ error: error.message }); }
+  } catch (error) { return res.status(error.statusCode || 400).json({ error: error.message }); }
 });
 router.post("/adjustment-journals/:id/cancel", requirePermission("procurement.create"), async (req, res) => {
   try { return res.json(await stockAdjustments.cancel({ companyId: req.user.company_id, id: req.params.id, user: req.user, note: req.body?.note })); }
@@ -447,7 +447,7 @@ router.post("/fleet/stocktakes/:stocktakeId/review", requirePermission("fleet.ap
       newValues: { status: session.status, review_note: session.review_note },
       ipAddress: req.ip, userAgent: req.headers["user-agent"],
     });
-    return res.json(session);
+    return res.status(session.approval_status === "pending" ? 202 : 200).json(session);
   } catch (err) {
     return res.status(err.message === "Submitted stock count not found" ? 404 : 400).json({ error: err.message });
   }
@@ -509,8 +509,8 @@ router.post("/transfers/:transferId/receive", requirePermission("inventory.appro
       companyId: req.user.company_id, transferId: req.params.transferId,
       lines: req.body?.lines, notes: req.body?.notes, user: req.user,
     });
-    return res.json(result);
-  } catch (error) { return res.status(400).json({ error: error.message || "Unable to receive transfer" }); }
+    return res.status(result.approval_status === "pending" ? 202 : 200).json(result);
+  } catch (error) { return res.status(error.statusCode || 400).json({ error: error.message || "Unable to receive transfer" }); }
 });
 
 module.exports = router;

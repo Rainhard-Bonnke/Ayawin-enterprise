@@ -164,10 +164,10 @@ test("budget forecast snapshot returns totals and department rows in a stable co
       async query(sql, params) {
         return {
           rows: [
-            { department: "Operations", budget: 4200000, actual: 3950000, forecast: 4300000 },
-            { department: "Sales", budget: 5200000, actual: 4900000, forecast: 5350000 },
-            { department: "Procurement", budget: 3600000, actual: 3740000, forecast: 3680000 },
-            { department: "Support", budget: 1600000, actual: 1550000, forecast: 1600000 },
+            { department: "Operations", budget: 4200000, actual: 3950000, forecast: 4300000, approval_status: "approved" },
+            { department: "Sales", budget: 5200000, actual: 4900000, forecast: 5350000, approval_status: "approved" },
+            { department: "Procurement", budget: 3600000, actual: 3740000, forecast: 3680000, approval_status: "approved" },
+            { department: "Support", budget: 1600000, actual: 1550000, forecast: 1600000, approval_status: "approved" },
           ],
         };
       },
@@ -179,7 +179,7 @@ test("budget forecast snapshot returns totals and department rows in a stable co
   assert.equal(result.metrics.total_forecast, 14930000);
   assert.equal(result.lines.length, 4);
   assert.equal(result.lines[0].status, "On track");
-  assert.match(result.assumptions[0].label, /Revenue growth/i);
+  assert.deepEqual(result.assumptions, []);
   assert.deepEqual(result.filters, {
     periodStart: "2026-01-01",
     periodEnd: "2026-12-31",
@@ -187,7 +187,7 @@ test("budget forecast snapshot returns totals and department rows in a stable co
   });
 });
 
-test("budget forecast falls back to generated department rows when no budget table data exists", async () => {
+test("budget forecast returns zero metrics and no generated rows when no budget table data exists", async () => {
   const result = await getBudgetForecastSnapshot(
     "company-2",
     { periodStart: "2026-01-01", periodEnd: "2026-12-31", limit: 4 },
@@ -201,9 +201,9 @@ test("budget forecast falls back to generated department rows when no budget tab
     },
   );
 
-  assert.equal(result.metrics.total_budget, 14600000);
-  assert.equal(result.metrics.total_actual, 14140000);
-  assert.equal(result.metrics.total_forecast, 14930000);
-  assert.equal(result.lines.length, 4);
-  assert.ok(result.lines.every((line) => /Operations|Sales|Procurement|Support/.test(line.department)));
+  assert.equal(result.metrics.total_budget, 0);
+  assert.equal(result.metrics.total_actual, 0);
+  assert.equal(result.metrics.total_forecast, 0);
+  assert.equal(result.lines.length, 0);
+  assert.deepEqual(result.assumptions, []);
 });

@@ -85,7 +85,7 @@ router.get("/dashboard/summary", requirePermission("reports.view"), async (req, 
          COALESCE((SELECT SUM(total_amount) FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('posted','partial','paid','overdue','credited') AND invoice_date >= date_trunc('month', CURRENT_DATE)),0)
            - COALESCE((SELECT SUM(total_amount) FROM erp_customer_credit_notes WHERE company_id = $1 AND status = 'posted' AND credit_date >= date_trunc('month', CURRENT_DATE)),0) AS revenue_mtd,
          (SELECT COUNT(*)::int FROM erp_sales_orders WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('draft','confirmed','partial')) AS pending_orders,
-         COALESCE((SELECT SUM(GREATEST(total_amount - amount_paid - credited_amount,0)) FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('posted','partial','overdue')),0) AS outstanding_invoices`, [companyId]),
+         COALESCE((SELECT SUM(GREATEST(total_amount - amount_paid - credited_amount - written_off_amount,0)) FROM erp_customer_invoices WHERE company_id = $1 AND is_deleted = FALSE AND status IN ('posted','partial','overdue')),0) AS outstanding_invoices`, [companyId]),
     pool.query(
       `SELECT TO_CHAR(month_start, 'Mon') AS month,
          COALESCE(SUM(i.total_amount),0) - COALESCE((

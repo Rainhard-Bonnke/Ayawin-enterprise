@@ -2,6 +2,7 @@ const pool = require("../db");
 const gl = require("./glPostingService");
 const { logAudit, assertDifferentUser } = require("./auditService");
 const etimsEvents = require("./etimsEventService");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 const PURCHASE_TAX_TREATMENTS = new Set(["standard", "zero_rated", "exempt", "out_of_scope"]);
 
@@ -892,6 +893,14 @@ async function createPayment({
     throw new Error("A bill can only appear once in a payment allocation");
   }
   const amount = Math.round(normalized.reduce((sum, entry) => sum + entry.amount, 0) * 100) / 100;
+  const normalizedPaymentMethod = String(paymentMethod || "bank").trim().toLowerCase();
+  if (!["bank", "cheque"].includes(normalizedPaymentMethod)) {
+    throw new Error("Choose bank transfer or cheque as the payment method");
+  }
+  const normalizedReferenceNo = String(referenceNo || "").trim().slice(0, 100);
+  if (normalizedPaymentMethod === "cheque" && !normalizedReferenceNo) {
+    throw new Error("Enter the cheque number before submitting the cheque for approval");
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -930,8 +939,8 @@ async function createPayment({
         paymentNo,
         paymentDate || null,
         amount,
-        paymentMethod || "bank",
-        referenceNo || null,
+        normalizedPaymentMethod,
+        normalizedReferenceNo || null,
         bankAccountId,
         notes || null,
         userId,
@@ -943,8 +952,24 @@ async function createPayment({
         [companyId, payment.rows[0].id, allocation.billId, allocation.amount, userId],
       );
     }
+    await persistApprovalRequest({
+      companyId,
+      documentType: "finance.supplier_payment_batch",
+      documentId: String(payment.rows[0].id),
+      requestedBy: userId,
+      amount,
+    }, client);
+    if (normalizedPaymentMethod === "cheque") {
+      await persistApprovalRequest({
+        companyId,
+        documentType: "finance.cheque_issue",
+        documentId: String(payment.rows[0].id),
+        requestedBy: userId,
+        amount,
+      }, client);
+    }
     await client.query("COMMIT");
-    return payment.rows[0];
+    return { ...payment.rows[0], approval_status: "pending" };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -966,6 +991,18 @@ async function postPayment({ companyId, userId, paymentId }) {
       throw new Error("Supplier payment not found or already processed");
     if (payment.created_by === userId)
       throw new Error("The payment preparer cannot approve and post their own supplier payment");
+    await assertApprovalComplete({
+      companyId,
+      documentType: "finance.supplier_payment_batch",
+      documentId: String(paymentId),
+    }, client);
+    if (payment.payment_method === "cheque") {
+      await assertApprovalComplete({
+        companyId,
+        documentType: "finance.cheque_issue",
+        documentId: String(paymentId),
+      }, client);
+    }
     const allocations = await client.query(
       `SELECT a.bill_id, a.amount, b.vendor_id, b.total_amount, b.amount_paid, b.status, b.supplier_invoice_no
        FROM erp_supplier_payment_allocations a JOIN erp_supplier_bills b ON b.id = a.bill_id

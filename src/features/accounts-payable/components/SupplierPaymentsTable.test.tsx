@@ -12,6 +12,11 @@ const payment = {
   status: "draft",
   amount: 12500,
   journal_no: null,
+  approval_history: [{
+    document_type: "finance.supplier_payment_batch",
+    status: "approved",
+    actions: [{ action: "approve", actorId: "approver-1" }],
+  }],
 };
 
 afterEach(cleanup);
@@ -33,6 +38,50 @@ describe("SupplierPaymentsTable", () => {
   it("does not offer posting to a user without approval permission", () => {
     render(<SupplierPaymentsTable payments={[payment]} canApprove={false} onPost={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
+  });
+
+  it("shows a timeline and blocks posting while an approval is pending", () => {
+    const pendingPayment = {
+      ...payment,
+      payment_method: "cheque",
+      approval_history: [
+        {
+          document_type: "finance.supplier_payment_batch",
+          status: "approved",
+          actions: [{ action: "approve", actorId: "user-2" }],
+        },
+        {
+          document_type: "finance.cheque_issue",
+          status: "pending",
+          actions: [],
+        },
+      ],
+    };
+    render(<SupplierPaymentsTable payments={[pendingPayment]} canApprove onPost={vi.fn()} />);
+    expect(screen.getByText(/pending approval/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
+    fireEvent.click(screen.getAllByText("Approval timeline")[1]);
+    expect(screen.getByText("finance.cheque_issue · pending")).toBeTruthy();
+  });
+
+  it("uses the latest request when a rejected payment is resubmitted", () => {
+    const resubmittedPayment = {
+      ...payment,
+      approval_history: [
+        {
+          document_type: "finance.supplier_payment_batch",
+          status: "rejected",
+          actions: [{ action: "reject", actorId: "user-2" }],
+        },
+        {
+          document_type: "finance.supplier_payment_batch",
+          status: "approved",
+          actions: [{ action: "approve", actorId: "user-3" }],
+        },
+      ],
+    };
+    render(<SupplierPaymentsTable payments={[resubmittedPayment]} canApprove onPost={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
   });
 
   it("shows loading and empty payment-register states", () => {

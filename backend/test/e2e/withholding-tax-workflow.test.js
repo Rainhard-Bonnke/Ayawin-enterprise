@@ -16,6 +16,7 @@ if (!process.env.DOC_VERIFY_SECRET || process.env.DOC_VERIFY_SECRET.length < 32)
 
 const accountsPayable = require("../../src/services/accountsPayableService");
 const financeClose = require("../../src/services/financeCloseService");
+const { getApprovalRequestForDocument, applyApprovalActionById } = require("../../src/services/approvalWorkflowService");
 const userService = require("../../src/services/userService");
 const tokenService = require("../../src/services/tokenService");
 const { app } = require("../../src/index");
@@ -149,6 +150,17 @@ test("approved WHT config deducts supplier payments and remits with a posted jou
       referenceNo: `BANK-WHT-${suffix}`,
       allocations: [{ bill_id: bill.id, amount: 1000 }],
     });
+    const paymentApproval = await getApprovalRequestForDocument({
+      companyId: context.companyId,
+      documentType: "finance.supplier_payment_batch",
+      documentId: String(payment.id),
+    });
+    await applyApprovalActionById(
+      paymentApproval.id,
+      "approve",
+      { id: approverId, role: "Finance Manager" },
+      { companyId: context.companyId },
+    );
     const paymentPost = await accountsPayable.postPayment({
       companyId: context.companyId,
       userId: approverId,

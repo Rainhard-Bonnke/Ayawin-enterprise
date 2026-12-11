@@ -39,7 +39,7 @@ async function metricRevenueMtd(companyId) {
 
 async function metricArOutstanding(companyId) {
   const r = await pool.query(
-    `SELECT COALESCE(SUM(GREATEST(total_amount - amount_paid - credited_amount,0)),0) AS v FROM erp_customer_invoices
+    `SELECT COALESCE(SUM(GREATEST(total_amount - amount_paid - credited_amount - written_off_amount,0)),0) AS v FROM erp_customer_invoices
      WHERE company_id = $1 AND status IN ('posted','partial','overdue')`,
     [companyId],
   );

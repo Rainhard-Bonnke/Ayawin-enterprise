@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/command";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { v1Api } from "@/lib/api-v1";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: ({ location }) => {
@@ -58,8 +59,9 @@ function workspaceForPath(path: string) {
 
 function AppLayout() {
   const navigate = useNavigate();
-  const { user, loading, logout } = useAuth();
+  const { user, token, loading, logout } = useAuth();
   const [commandOpen, setCommandOpen] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const url = useRouterState({ select: (state) => state.location.href });
   const path = url.split("?")[0];
   const isPos = path.startsWith("/pos");
@@ -89,6 +91,25 @@ function AppLayout() {
       delete document.body.dataset.erpWorkspace;
     };
   }, [path]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await v1Api.platform.notifications(token);
+        if (active) setUnreadNotifications(Number(result.unread_count || 0));
+      } catch {
+        if (active) setUnreadNotifications(0);
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [token]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -183,7 +204,11 @@ function AppLayout() {
               className="relative rounded-md border border-border/70 bg-background/70 hover:bg-muted"
             >
               <Bell className="h-4 w-4" />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-destructive" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">
+                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                </span>
+              )}
             </Button>
 
             <Button

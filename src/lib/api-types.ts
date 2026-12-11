@@ -250,7 +250,7 @@ export type BackendPurchaseOrder = {
   warehouse: string;
   items: number;
   total: number;
-  status: "Draft" | "Approved" | "Sent" | "Received" | "Partial" | "Invoiced" | "Cancelled";
+  status: "Draft" | "Pending Approval" | "Approved" | "Sent" | "Received" | "Partial" | "Invoiced" | "Cancelled";
 };
 
 export type BackendGoodsReceipt = {

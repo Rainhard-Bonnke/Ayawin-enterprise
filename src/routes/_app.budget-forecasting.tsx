@@ -15,7 +15,11 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth";
 import { v1Api, type BudgetForecastResponse } from "@/lib/api-v1";
 import { queryKeys } from "@/lib/queryKeys";
-import { EMPTY_ARRAY, useList } from "@/lib/queryHooks";
+import { EMPTY_ARRAY, useAction, useList } from "@/lib/queryHooks";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
+import { hasPermission } from "@/lib/rbac";
+import { ApprovalTimeline } from "@/features/approvals/ApprovalTimeline";
 
 export const Route = createFileRoute("/_app/budget-forecasting")({
   component: BudgetForecastingPage,
@@ -30,58 +34,8 @@ const KES = (value: number) =>
     maximumFractionDigits: 2,
   }).format(Number(value || 0));
 
-const defaultBudgetForecast: BudgetForecastResponse = {
-  metrics: {
-    total_budget: 14600000,
-    total_actual: 14140000,
-    total_forecast: 14940000,
-    variance: -460000,
-  },
-  filters: { periodStart: "2026-01-01", periodEnd: "2026-12-31", limit: 4 },
-  assumptions: [
-    { label: "Revenue growth", value: "12.4% y/y" },
-    { label: "Gross margin target", value: "31.0%" },
-    { label: "Cash conversion", value: "70 days" },
-    { label: "Seasonality adjustment", value: "+4.5% Q4 uplift" },
-  ],
-  lines: [
-    {
-      department: "Operations",
-      budget: 4200000,
-      actual: 3950000,
-      forecast: 4300000,
-      status: "On track",
-      variance: -250000,
-    },
-    {
-      department: "Sales",
-      budget: 5200000,
-      actual: 4900000,
-      forecast: 5350000,
-      status: "Ahead",
-      variance: -300000,
-    },
-    {
-      department: "Procurement",
-      budget: 3600000,
-      actual: 3740000,
-      forecast: 3680000,
-      status: "Watch",
-      variance: 140000,
-    },
-    {
-      department: "Support",
-      budget: 1600000,
-      actual: 1550000,
-      forecast: 1600000,
-      status: "On track",
-      variance: -50000,
-    },
-  ],
-};
-
 function BudgetForecastingPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const [periodStart, setPeriodStart] = useState("2026-01-01");
   const [periodEnd, setPeriodEnd] = useState("2026-12-31");
 
@@ -94,13 +48,31 @@ function BudgetForecastingPage() {
     },
   );
 
-  const summary = forecastQuery.data ?? defaultBudgetForecast;
+  const submitBudgetAction = useAction({
+    mutationFn: (id: string) => v1Api.finance.submitBudgetLine(token!, id),
+    invalidate: [queryKeys.finance.budgetForecast({ periodStart, periodEnd })],
+  });
+  const summary: BudgetForecastResponse = forecastQuery.data ?? {
+    metrics: { total_budget: 0, total_actual: 0, total_forecast: 0, variance: 0 },
+    filters: { periodStart, periodEnd, limit: 24 },
+    assumptions: [],
+    lines: [],
+  };
   const lines = summary.lines ?? EMPTY_ARRAY;
   const assumptions = summary.assumptions ?? EMPTY_ARRAY;
   const totalBudget = summary.metrics.total_budget;
   const totalActual = summary.metrics.total_actual;
   const totalForecast = summary.metrics.total_forecast;
   const variance = summary.metrics.variance;
+  const canSubmit = hasPermission(user, "finance.budget_and_forecasting.create");
+  const submitBudgetLine = async (id: string) => {
+    try {
+      await submitBudgetAction.mutateAsync(id);
+      toast.success("Budget submitted for approval");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to submit budget");
+    }
+  };
 
   return (
     <div className="space-y-6 pb-8">
@@ -191,12 +163,20 @@ function BudgetForecastingPage() {
                 <TableHead className="text-right">Actual</TableHead>
                 <TableHead className="text-right">Forecast</TableHead>
                 <TableHead className="text-right">Variance</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Performance</TableHead>
+                <TableHead>Approval</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
+              {forecastQuery.isPending && (
+                <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">Loading budget data…</TableCell></TableRow>
+              )}
+              {!forecastQuery.isPending && lines.length === 0 && (
+                <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">No budget lines for this period.</TableCell></TableRow>
+              )}
               {lines.map((row) => (
-                <TableRow key={row.department}>
+                <TableRow key={row.id}>
                   <TableCell className="font-medium">{row.department}</TableCell>
                   <TableCell className="text-right">{KES(row.budget)}</TableCell>
                   <TableCell className="text-right">{KES(row.actual)}</TableCell>
@@ -216,6 +196,27 @@ function BudgetForecastingPage() {
                       {row.status}
                     </span>
                   </TableCell>
+                  <TableCell>
+                    <div>{row.approval_status.replace(/_/g, " ")}</div>
+                    {row.approval_history.map((approval, index) => (
+                      <details key={`${row.id}-${index}`} className="mt-1 text-xs">
+                        <summary className="cursor-pointer text-primary">Approval timeline</summary>
+                        <ApprovalTimeline actions={approval.actions} />
+                      </details>
+                    ))}
+                  </TableCell>
+                  <TableCell>
+                    {canSubmit && ["draft", "rejected"].includes(row.approval_status) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={submitBudgetAction.isPending}
+                        onClick={() => void submitBudgetLine(row.id)}
+                      >
+                        Submit for approval
+                      </Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -223,23 +224,25 @@ function BudgetForecastingPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Forecast assumptions</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {assumptions.map((item) => (
-              <div key={item.label} className="rounded-lg border border-border bg-muted/30 p-4">
-                <div className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
-                  {item.label}
+      {assumptions.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Forecast assumptions</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              {assumptions.map((item) => (
+                <div key={item.label} className="rounded-lg border border-border bg-muted/30 p-4">
+                  <div className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                    {item.label}
+                  </div>
+                  <div className="mt-2 text-lg font-semibold">{item.value}</div>
                 </div>
-                <div className="mt-2 text-lg font-semibold">{item.value}</div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {forecastQuery.isError && (
         <p role="alert" className="text-sm text-destructive">

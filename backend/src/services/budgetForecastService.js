@@ -1,19 +1,12 @@
 const pool = require("../db");
 
-const FALLBACK_DEPARTMENT_ROWS = [
-  { department: "Operations", budget: 4200000, actual: 3950000, forecast: 4300000 },
-  { department: "Sales", budget: 5200000, actual: 4900000, forecast: 5350000 },
-  { department: "Procurement", budget: 3600000, actual: 3740000, forecast: 3680000 },
-  { department: "Support", budget: 1600000, actual: 1550000, forecast: 1600000 },
-];
-
 function isCalendarDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-function normalizeBudgetForecastFilters({ periodStart, periodEnd, limit = 4 } = {}) {
+function normalizeBudgetForecastFilters({ periodStart, periodEnd, limit = 24 } = {}) {
   if (!isCalendarDate(periodStart) || !isCalendarDate(periodEnd) || periodEnd < periodStart) {
     throw new Error("Choose a valid budget date range");
   }
@@ -39,34 +32,19 @@ function determineStatus(budget, actual, forecast) {
   return "Watch";
 }
 
-function buildAssumptions() {
-  return [
-    { label: "Revenue growth", value: "12.4% y/y" },
-    { label: "Gross margin target", value: "31.0%" },
-    { label: "Cash conversion", value: "70 days" },
-    { label: "Seasonality adjustment", value: "+4.5% Q4 uplift" },
-  ];
-}
-
-function buildFallbackRows(limit = 4) {
-  return FALLBACK_DEPARTMENT_ROWS.slice(0, Math.max(1, Number(limit) || 4)).map((row) => ({
-    department: row.department,
-    budget: Number(row.budget || 0),
-    actual: Number(row.actual || 0),
-    forecast: Number(row.forecast || 0),
-  }));
-}
-
 function toBudgetRows(rawRows = []) {
   return (rawRows || []).map((row) => {
     const budget = Number(row.budget || 0);
     const actual = Number(row.actual || 0);
     const forecast = Number(row.forecast || 0);
     return {
+      id: row.id,
       department: String(row.department || "Unassigned"),
       budget,
       actual,
       forecast,
+      approval_status: String(row.approval_status || "draft"),
+      approval_history: row.approval_history || [],
       status: determineStatus(budget, actual, forecast),
       variance: actual - budget,
     };
@@ -76,30 +54,33 @@ function toBudgetRows(rawRows = []) {
 async function getBudgetForecastSnapshot(companyId, filters = {}, database = pool) {
   const normalized = normalizeBudgetForecastFilters(filters);
 
-  let rows;
-  try {
-    const result = await database.query(
-      `SELECT department, budget, actual, forecast
-       FROM erp_budget_forecast_lines
-       WHERE company_id = $1
-         AND period_start >= $2::date
-         AND period_end <= $3::date
-       ORDER BY budget DESC
+  const result = await database.query(
+      `SELECT budget_line.id, budget_line.department, budget_line.budget, budget_line.actual,
+              budget_line.forecast, budget_line.status AS approval_status,
+              COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                  'status', approval_row.status,
+                  'actions', approval_row.actions
+                ) ORDER BY approval_row.requested_at)
+                FROM erp_approval_requests approval_row
+                WHERE approval_row.company_id=budget_line.company_id
+                  AND approval_row.document_id=budget_line.id::text
+                  AND approval_row.document_type='finance.budget'
+              ), '[]'::jsonb) AS approval_history
+       FROM erp_budget_forecast_lines budget_line
+       WHERE budget_line.company_id = $1 AND budget_line.is_deleted=FALSE
+         AND budget_line.period_start >= $2::date
+         AND budget_line.period_end <= $3::date
+       ORDER BY budget_line.period_start, budget_line.department
        LIMIT $4`,
       [companyId, normalized.periodStart, normalized.periodEnd, normalized.limit],
     );
-    rows = toBudgetRows(result.rows || []);
-  } catch (error) {
-    rows = toBudgetRows(buildFallbackRows(normalized.limit));
-  }
+  const rows = toBudgetRows(result.rows || []);
+  const approvedRows = rows.filter((row) => row.approval_status === "approved");
 
-  if (!rows.length) {
-    rows = toBudgetRows(buildFallbackRows(normalized.limit));
-  }
-
-  const totalBudget = rows.reduce((sum, row) => sum + row.budget, 0);
-  const totalActual = rows.reduce((sum, row) => sum + row.actual, 0);
-  const totalForecast = rows.reduce((sum, row) => sum + row.forecast, 0);
+  const totalBudget = approvedRows.reduce((sum, row) => sum + row.budget, 0);
+  const totalActual = approvedRows.reduce((sum, row) => sum + row.actual, 0);
+  const totalForecast = approvedRows.reduce((sum, row) => sum + row.forecast, 0);
 
   return {
     metrics: {
@@ -109,7 +90,7 @@ async function getBudgetForecastSnapshot(companyId, filters = {}, database = poo
       variance: totalActual - totalBudget,
     },
     lines: rows,
-    assumptions: buildAssumptions(),
+    assumptions: [],
     filters: normalized,
   };
 }
@@ -117,5 +98,5 @@ async function getBudgetForecastSnapshot(companyId, filters = {}, database = poo
 module.exports = {
   normalizeBudgetForecastFilters,
   getBudgetForecastSnapshot,
-  buildFallbackRows,
+  toBudgetRows,
 };

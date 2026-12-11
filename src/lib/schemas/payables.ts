@@ -34,9 +34,14 @@ export const supplierBillSchema = z.object({
 export const supplierPaymentSchema = z.object({
   vendor_id: z.string().min(1, "Choose a supplier."),
   bank_account_id: z.string().min(1, "Choose a bank or cash account."),
+  payment_method: z.enum(["bank", "cheque"]),
   payment_date: calendarDate,
   reference_no: z.string().trim().max(100),
   allocations: z.array(z.object({ bill_id: z.string().min(1), amount: positiveMoney })).min(1, "Allocate the payment to at least one bill."),
+}).superRefine((value, context) => {
+  if (value.payment_method === "cheque" && !value.reference_no.trim()) {
+    context.addIssue({ code: "custom", path: ["reference_no"], message: "Enter the cheque number." });
+  }
 });
 
 export type SupplierBillFormValues = z.infer<typeof supplierBillSchema>;

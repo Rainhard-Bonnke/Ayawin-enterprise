@@ -176,6 +176,7 @@ export function AccountsPayablePage() {
     defaultValues: {
       vendor_id: "",
       bank_account_id: "",
+      payment_method: "bank",
       payment_date: new Date().toISOString().slice(0, 10),
       reference_no: "",
       allocations: [],
@@ -351,17 +352,18 @@ export function AccountsPayablePage() {
         vendor_id: values.vendor_id,
         bank_account_id: values.bank_account_id,
         payment_date: values.payment_date,
-        payment_method: "bank",
+        payment_method: values.payment_method,
         reference_no: values.reference_no,
         allocations: values.allocations,
       });
-      toast.success(`Payment draft ${draft.payment_no} created. Review it below, then post it.`);
+      toast.success(`Payment draft ${draft.payment_no} submitted for approval. Posting unlocks after approval.`);
       setShowPaymentForm(false);
       setPaymentAllocations({});
       setPaymentReference("");
       paymentForm.reset({
         vendor_id: values.vendor_id,
         bank_account_id: values.bank_account_id,
+        payment_method: values.payment_method,
         payment_date: values.payment_date,
         reference_no: "",
         allocations: [],

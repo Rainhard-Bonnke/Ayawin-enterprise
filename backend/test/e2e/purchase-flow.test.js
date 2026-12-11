@@ -2,6 +2,22 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getTestContext, getVendorId, getItemId, pool } = require("./helpers");
 const procurement = require("../../src/services/procurementService");
+const approval = require("../../src/services/approvalWorkflowService");
+
+async function approvePurchaseOrderByReviewer(context, poId) {
+  const request = await approval.getApprovalRequestForDocument({
+    companyId: context.companyId,
+    documentType: "procurement.po_approval",
+    documentId: String(poId),
+  });
+  assert.ok(request);
+  return approval.applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer", email: "e2e-reviewer@example.test" },
+    { companyId: context.companyId, comment: "E2E procurement approval" },
+  );
+}
 
 test("E2E purchase flow: PO -> GRN posts stock", async () => {
   const ctx = await getTestContext();
@@ -17,11 +33,8 @@ test("E2E purchase flow: PO -> GRN posts stock", async () => {
   });
   assert.ok(po.po_number);
 
-  await procurement.approvePurchaseOrder({
-    companyId: ctx.companyId,
-    userId: ctx.userId,
-    poId: po.id,
-  });
+  await approvePurchaseOrderByReviewer(ctx, po.id);
+  await procurement.approvePurchaseOrder({ companyId: ctx.companyId, userId: ctx.reviewerId, poId: po.id });
 
   const pol = await pool.query(
     "SELECT id FROM erp_purchase_order_lines WHERE purchase_order_id = $1 LIMIT 1",
@@ -55,7 +68,8 @@ test("partial GRNs post actual received quantity and can receive the remaining b
     warehouseId: context.warehouseId,
     lines: [{ item_id: itemId, quantity: 30, unit_cost: 40 }],
   });
-  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.userId, poId: order.id });
+  await approvePurchaseOrderByReviewer(context, order.id);
+  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.reviewerId, poId: order.id });
   const line = (await pool.query(
     `SELECT id FROM erp_purchase_order_lines WHERE purchase_order_id=$1`,
     [order.id],
@@ -114,7 +128,8 @@ test("GRN inspection quarantines held stock and rejected quantities never enter 
     companyId: context.companyId, userId: context.userId, vendorId, warehouseId: context.warehouseId,
     lines: [{ item_id: itemId, quantity: 4, unit_cost: 40 }],
   });
-  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.userId, poId: quarantineOrder.id });
+  await approvePurchaseOrderByReviewer(context, quarantineOrder.id);
+  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.reviewerId, poId: quarantineOrder.id });
   const quarantineLine = (await pool.query(`SELECT id FROM erp_purchase_order_lines WHERE purchase_order_id=$1`, [quarantineOrder.id])).rows[0];
   await procurement.createAndPostGrn({
     companyId: context.companyId, userId: context.userId, purchaseOrderId: quarantineOrder.id, warehouseId: context.warehouseId,
@@ -138,7 +153,8 @@ test("GRN inspection quarantines held stock and rejected quantities never enter 
     companyId: context.companyId, userId: context.userId, vendorId, warehouseId: context.warehouseId,
     lines: [{ item_id: itemId, quantity: 3, unit_cost: 40 }],
   });
-  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.userId, poId: rejectedOrder.id });
+  await approvePurchaseOrderByReviewer(context, rejectedOrder.id);
+  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.reviewerId, poId: rejectedOrder.id });
   const rejectedLine = (await pool.query(`SELECT id FROM erp_purchase_order_lines WHERE purchase_order_id=$1`, [rejectedOrder.id])).rows[0];
   await procurement.createAndPostGrn({
     companyId: context.companyId, userId: context.userId, purchaseOrderId: rejectedOrder.id, warehouseId: context.warehouseId,

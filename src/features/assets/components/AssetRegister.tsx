@@ -7,14 +7,14 @@ import { KES, fmtDate } from "@/lib/format";
 import type { FixedAsset } from "@/lib/api-v1";
 import { BriefcaseBusiness, Search, Trash2 } from "lucide-react";
 import { monthlyDepreciation } from "../calculations";
+import { ApprovalTimeline } from "@/features/approvals/ApprovalTimeline";
 
-export function AssetRegister({ assets, loading, query, onSearch, onDispose, onRestore, onRemove }: {
+export function AssetRegister({ assets, loading, query, onSearch, onDispose, onRemove }: {
   assets: FixedAsset[];
   loading: boolean;
   query: string;
   onSearch: (query: string) => void;
   onDispose: (asset: FixedAsset) => void;
-  onRestore: (asset: FixedAsset) => void;
   onRemove: (asset: FixedAsset) => void;
 }) {
   return <Card><CardContent className="p-0">
@@ -38,10 +38,33 @@ export function AssetRegister({ assets, loading, query, onSearch, onDispose, onR
             <TableCell className="text-right tabular-nums">{KES(Number(asset.acquisition_cost))}</TableCell>
             <TableCell className="text-right tabular-nums">{KES(monthlyDepreciation(asset))}</TableCell>
             <TableCell>{asset.location || "-"}</TableCell>
-            <TableCell><Badge variant={asset.status === "active" ? "default" : "secondary"}>{asset.status}</Badge></TableCell>
+            <TableCell>
+              <Badge variant={asset.status === "active" && asset.acquisition_approval_status === "approved" ? "default" : "secondary"}>
+                {asset.acquisition_approval_status !== "approved"
+                  ? `Acquisition ${asset.acquisition_approval_status}`
+                  : asset.disposal_approval_status === "pending"
+                    ? "Disposal pending approval"
+                    : asset.disposal_approval_status === "rejected"
+                      ? "Disposal rejected (active)"
+                    : asset.status}
+              </Badge>
+              {Array.isArray(asset.approval_history) && asset.approval_history.length > 0 && (
+                <details className="mt-1 text-xs">
+                  <summary className="cursor-pointer text-primary">Approval timeline</summary>
+                  <div className="space-y-2 py-2">
+                    {asset.approval_history.map((approval, index) => (
+                      <div key={`${approval.document_type}-${index}`} className="space-y-1">
+                        <p className="font-medium">{approval.document_type.replaceAll("_", " ")} · {approval.status}</p>
+                        <ApprovalTimeline actions={approval.actions} />
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </TableCell>
             <TableCell><div className="flex items-center gap-1">
-              {asset.status === "active" ? <Button size="sm" variant="ghost" onClick={() => onDispose(asset)}>Dispose</Button> : <Button size="sm" variant="ghost" onClick={() => onRestore(asset)}>Restore</Button>}
-              <Button size="icon" variant="ghost" aria-label={`Remove ${asset.asset_code}`} disabled={asset.status === "active"} title={asset.status === "active" ? "Dispose the asset before deleting it from the register" : `Remove ${asset.asset_code}`} onClick={() => onRemove(asset)}><Trash2 className="h-4 w-4" /></Button>
+              {asset.status === "active" && asset.acquisition_approval_status === "approved" && asset.disposal_approval_status !== "pending" && <Button size="sm" variant="ghost" onClick={() => onDispose(asset)}>Dispose</Button>}
+              <Button size="icon" variant="ghost" aria-label={`Remove ${asset.asset_code}`} disabled={(asset.status === "active" && asset.acquisition_approval_status !== "rejected") || asset.acquisition_approval_status === "pending" || asset.disposal_approval_status === "pending"} title={asset.status === "active" ? "Dispose the asset before deleting it from the register" : `Remove ${asset.asset_code}`} onClick={() => onRemove(asset)}><Trash2 className="h-4 w-4" /></Button>
             </div></TableCell>
           </TableRow>
         )) : <TableRow><TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">No assets in this register yet. Add your first asset to begin tracking cost and depreciation.</TableCell></TableRow>}

@@ -1,4 +1,5 @@
 import { FileDown } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -146,21 +147,12 @@ export function PayrollTab({
               Generate Payslips (XLSX)
             </Button>
             {selectedRun?.status === "calculated" && selectedRun && (
-              <Button
-                size="sm"
-                onClick={async () => {
-                  if (!token) return;
-                  try {
-                    await actions.approveRun.mutateAsync(undefined);
-                    toast.success("Payroll approved by a separate reviewer");
-                    await loadPayroll(selectedRun);
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Unable to approve payroll");
-                  }
-                }}
+              <Link
+                to="/platform/approvals"
+                className="inline-flex items-center rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent"
               >
-                Approve run
-              </Button>
+                Review payroll approval in inbox
+              </Link>
             )}
             {selectedRun?.status === "approved" && selectedRun && (
               <Button

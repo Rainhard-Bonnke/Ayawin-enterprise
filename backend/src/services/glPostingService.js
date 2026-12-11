@@ -2,6 +2,7 @@ const pool = require("../db");
 const { nextDocumentNo } = require("./documentNumberingService");
 const { toMinorUnits } = require("../lib/money");
 const { assertDifferentUser } = require("./auditService");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 async function nextJournalNo(client, companyId) {
   return nextDocumentNo(client, { companyId, docType: "erp_journals", prefix: "JE" });
@@ -277,6 +278,15 @@ async function createJournalInTransaction(client, {
         line.cost_centre || null, line.department || null, line.project_code || null],
     );
   }
+  if (journal.source_type === "manual") {
+    await persistApprovalRequest({
+      companyId,
+      documentType: "finance.journal_post",
+      documentId: String(journal.id),
+      requestedBy: userId,
+      amount: totalDebit,
+    }, client);
+  }
   return journal;
 }
 
@@ -289,6 +299,13 @@ async function postJournalInTransaction(client, { journalId, companyId, userId }
   const journal = journalResult.rows[0];
   if (!journal) throw new Error("Journal not found");
   if (journal.status !== "draft") throw new Error("Only a draft journal can be posted");
+  if (journal.journal_type === "general" && journal.source_type === "manual") {
+    await assertApprovalComplete({
+      companyId,
+      documentType: "finance.journal_post",
+      documentId: String(journal.id),
+    }, client);
+  }
   if (journal.journal_type === "general" && journal.source_type === "manual") {
     const setting = await client.query(
       `SELECT setting_value FROM erp_system_settings
@@ -324,6 +341,43 @@ async function postJournalInTransaction(client, { journalId, companyId, userId }
   return { ok: true, journal_id: journalId };
 }
 
+async function rebuildDimensionGlBalances(client, companyId) {
+  await client.query(
+    `DELETE FROM erp_dimension_gl_balances
+     WHERE company_id=$1`,
+    [companyId],
+  );
+  const movements = await client.query(
+    `SELECT j.fiscal_period_id, jl.account_id,
+            jl.branch_id, jl.cost_centre_id, jl.department_id,
+            COALESCE(j.currency_code,'KES') AS currency_code,
+            SUM(jl.debit)::numeric AS period_debit,
+            SUM(jl.credit)::numeric AS period_credit
+     FROM erp_journals j
+     JOIN erp_journal_lines jl ON jl.journal_id=j.id AND jl.company_id=j.company_id
+     WHERE j.company_id=$1 AND j.status IN ('posted','reversed')
+       AND j.is_deleted=FALSE
+     GROUP BY j.fiscal_period_id,jl.account_id,jl.branch_id,jl.cost_centre_id,jl.department_id,j.currency_code`,
+    [companyId],
+  );
+  for (const movement of movements.rows) {
+    await client.query(
+      `INSERT INTO erp_dimension_gl_balances
+         (company_id,fiscal_period_id,account_id,branch_id,cost_centre_id,department_id,
+          period_debit,period_credit,closing_debit,closing_credit,currency_code)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7,$8,$9)
+       ON CONFLICT(fiscal_period_id,account_id,branch_id,cost_centre_id,department_id)
+       DO UPDATE SET period_debit=EXCLUDED.period_debit,period_credit=EXCLUDED.period_credit,
+         closing_debit=EXCLUDED.closing_debit,closing_credit=EXCLUDED.closing_credit,
+         currency_code=EXCLUDED.currency_code,updated_at=NOW()`,
+      [companyId, movement.fiscal_period_id, movement.account_id,
+        movement.branch_id, movement.cost_centre_id, movement.department_id,
+        movement.period_debit, movement.period_credit, movement.currency_code],
+    );
+  }
+  return { rows: movements.rowCount };
+}
+
 async function rebuildGlBalances(client, companyId, userId = null) {
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [companyId,"gl-balance-rebuild"]);
   const periodsResult = await client.query(
@@ -339,6 +393,7 @@ async function rebuildGlBalances(client, companyId, userId = null) {
      WHERE j.company_id = $1 AND j.status IN ('posted','reversed') AND j.is_deleted = FALSE
      GROUP BY j.fiscal_period_id, jl.account_id`, [companyId]);
   const movements = new Map(movementsResult.rows.map((row) => [`${row.fiscal_period_id}:${row.account_id}`, row]));
+  await rebuildDimensionGlBalances(client, companyId);
   const accounts = new Map(accountsResult.rows.map((row) => [row.id, row.account_type]));
   let priorYear = null;
   let balances = new Map();
@@ -396,6 +451,29 @@ async function postJournal(options) {
 }
 
 async function getTrialBalance(companyId, fiscalPeriodId) {
+  const filters = arguments.length > 2 ? arguments[2] : {};
+  const dimensional = Boolean(filters.branchId || filters.costCentreId || filters.departmentId);
+  if (dimensional) {
+    const result = await pool.query(
+      `SELECT a.account_code,a.account_name,a.account_type,
+              COALESCE(SUM(b.period_debit),0) AS opening_debit,
+              COALESCE(SUM(b.period_credit),0) AS opening_credit,
+              COALESCE(SUM(b.period_debit),0) AS period_debit,
+              COALESCE(SUM(b.period_credit),0) AS period_credit,
+              COALESCE(SUM(b.closing_debit),0) AS closing_debit,
+              COALESCE(SUM(b.closing_credit),0) AS closing_credit
+       FROM erp_dimension_gl_balances b
+       JOIN erp_chart_of_accounts a ON a.id=b.account_id AND a.company_id=b.company_id
+       WHERE b.company_id=$1 AND b.fiscal_period_id=$2
+         AND ($3::uuid IS NULL OR b.branch_id=$3)
+         AND ($4::uuid IS NULL OR b.cost_centre_id=$4)
+         AND ($5::uuid IS NULL OR b.department_id=$5)
+       GROUP BY a.account_code,a.account_name,a.account_type
+       ORDER BY a.account_code`,
+      [companyId, fiscalPeriodId, filters.branchId || null, filters.costCentreId || null, filters.departmentId || null],
+    );
+    return result.rows;
+  }
   const result = await pool.query(
     `SELECT a.account_code, a.account_name, a.account_type,
             b.opening_debit, b.opening_credit, b.period_debit, b.period_credit,
@@ -411,7 +489,7 @@ async function getTrialBalance(companyId, fiscalPeriodId) {
 module.exports = {
   createJournal, createJournalInTransaction, postJournal, postJournalInTransaction,
   getTrialBalance, validateLinesBalanced, nextJournalNo,
-  rebuildGlBalances,
+  rebuildGlBalances, rebuildDimensionGlBalances,
   calculateProfitLoss,
   convertToBaseCurrencyAmount,
   buildJournalLineCurrencySnapshot,

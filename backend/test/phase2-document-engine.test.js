@@ -7,9 +7,10 @@ test("PDF route refuses to manufacture placeholder documents", () => {
   const route = fs.readFileSync(path.resolve(__dirname, "../src/routes/v1/platform.js"), "utf8");
   assert.match(
     route,
-    /router\.get\(\s*"\/documents\/:documentType\/:documentId\/pdf",\s*requirePermission\("documents\.view"\),\s*\(_req, res\)\s*=>\s*res\.status\(501\)/,
+    /router\.get\(\s*"\/documents\/:documentType\/:documentId\/pdf",\s*requirePermission\("documents\.view"\)/,
   );
-  assert.doesNotMatch(route, /renderDocumentPdf\(/);
+  assert.match(route, /engine\.loadDocumentPayload/);
+  assert.match(route, /engine\.renderDocumentPdf/);
   assert.doesNotMatch(route, /company:\s*\{\s*name:\s*"Ayawin ERP"/);
   assert.doesNotMatch(route, /lines:\s*\[\]/);
 });

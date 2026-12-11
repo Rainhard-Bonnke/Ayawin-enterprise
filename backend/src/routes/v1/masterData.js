@@ -16,7 +16,7 @@ function normalizeAndValidatePin(body, table) {
 async function masterDataBlockers(table, id, companyId) {
   const checks = {
     erp_customers: [
-      ["open invoices", `SELECT id,invoice_no AS reference FROM erp_customer_invoices WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE AND status IN ('posted','partial','overdue') AND GREATEST(total_amount-amount_paid-credited_amount,0)>0`],
+      ["open invoices", `SELECT id,invoice_no AS reference FROM erp_customer_invoices WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE AND status IN ('posted','partial','overdue') AND GREATEST(total_amount-amount_paid-credited_amount-written_off_amount,0)>0`],
       ["open sales orders", `SELECT id,order_no AS reference FROM erp_sales_orders WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE AND status IN ('draft','confirmed','partial','delivered')`],
     ],
     erp_vendors: [

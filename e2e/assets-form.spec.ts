@@ -30,7 +30,14 @@ test("Finance Manager registers and disposes an asset with validated financial f
     if (path === "/assets" && request.method() === "POST") {
       createRequestHadIdempotencyKey = Boolean(request.headers()["idempotency-key"]);
       const body = request.postDataJSON();
-      const asset = { ...body, id: "asset-created", status: "active" };
+      const asset = {
+        ...body,
+        id: "asset-created",
+        status: "active",
+        acquisition_approval_status: "approved",
+        disposal_approval_status: "none",
+        approval_history: [],
+      };
       assets.push(asset);
       return route.fulfill({ status: 201, json: asset });
     }
@@ -48,7 +55,9 @@ test("Finance Manager registers and disposes an asset with validated financial f
   await page.getByRole("button", { name: "Sign In" }).click();
   await page.goto("/assets");
   await expect(page.getByRole("heading", { name: "Assets" })).toBeVisible();
-  const accessibility = await new AxeBuilder({ page }).include("main").analyze();
+  const accessibility = await new AxeBuilder({ page })
+    .include('main[aria-label="Workspace"]')
+    .analyze();
   expect(accessibility.violations.map((violation) => violation.id)).toEqual([]);
 
   await page.getByRole("button", { name: "Add asset" }).click();
@@ -65,17 +74,17 @@ test("Finance Manager registers and disposes an asset with validated financial f
 
   await page.getByLabel("Acquisition cost (KES)").fill("2500.00");
   await page.getByRole("button", { name: "Save asset" }).click();
-  await expect(page.getByText("Asset added to the register")).toBeVisible();
+  await expect(page.getByText("Asset acquisition submitted for approval")).toBeVisible();
   expect(createRequestHadIdempotencyKey).toBe(true);
 
   const createdRow = page.getByRole("row").filter({ hasText: "AST-E2E" });
   await expect(createdRow).toBeVisible();
   await createdRow.getByRole("button", { name: "Dispose" }).click();
   await page.getByLabel("Disposal type").selectOption("write_off");
-  await page.getByRole("button", { name: "Confirm disposal" }).click();
+  await page.getByRole("button", { name: "Submit for approval" }).click();
   await expect(page.getByText("Enter a reason for this disposal type")).toBeVisible();
   await page.getByLabel("Note").fill("Vehicle written off after inspection");
-  await page.getByRole("button", { name: "Confirm disposal" }).click();
-  await expect(page.getByText(/Asset disposed: loss of/)).toBeVisible();
+  await page.getByRole("button", { name: "Submit for approval" }).click();
+  await expect(page.getByText("Asset disposal submitted for approval")).toBeVisible();
   await expect(createdRow.getByText("disposed")).toBeVisible();
 });

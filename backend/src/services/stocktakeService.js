@@ -2,6 +2,11 @@ const pool = require("../db");
 const inventory = require("./inventoryService");
 const gl = require("./glPostingService");
 const { ACCOUNT_CODES } = require("./accountCodes");
+const {
+  persistApprovalRequest,
+  getApprovalRequestForDocument,
+  applyApprovalActionById,
+} = require("./approvalWorkflowService");
 
 function isDriver(user) {
   return String(user?.role_name || user?.role || "")
@@ -183,6 +188,21 @@ async function submitStocktake({ companyId, stocktakeId, counts, user }) {
        WHERE id = $1 AND company_id = $2 RETURNING *`,
       [stocktakeId, companyId, user.id],
     );
+    const variance = await client.query(
+      `SELECT COUNT(*) FILTER (WHERE ABS(variance) > 0.00005)::int AS line_count,
+              COALESCE(SUM(ABS(variance * unit_cost)), 0) AS amount
+       FROM erp_stocktake_lines WHERE company_id=$1 AND stocktake_id=$2`,
+      [companyId, stocktakeId],
+    );
+    if (Number(variance.rows[0].line_count) > 0) {
+      await persistApprovalRequest({
+        companyId,
+        documentType: "inventory.stocktake_variance",
+        documentId: String(stocktakeId),
+        requestedBy: user.id,
+        amount: Number(variance.rows[0].amount),
+      }, client);
+    }
     await client.query("COMMIT");
     return updated.rows[0];
   } catch (error) {
@@ -209,7 +229,41 @@ async function reviewStocktake({ companyId, stocktakeId, decision, note, user })
     if (String(session.submitted_by) === String(user.id)) {
       throw new Error("The stocktake submitter cannot review or post their own count");
     }
+    const approvalRequest = await getApprovalRequestForDocument({
+      companyId,
+      documentType: "inventory.stocktake_variance",
+      documentId: String(stocktakeId),
+    }, client);
+    if (decision === "approve" && approvalRequest) {
+      if (approvalRequest.status !== "approved") {
+        const approval = await applyApprovalActionById(
+          approvalRequest.id,
+          "approve",
+          { id: user.id, email: user.email, role: user.role || user.role_name },
+          { companyId, comment: note },
+          client,
+        );
+        if (approval.status !== "approved") {
+          await client.query("COMMIT");
+          return { ...session, approval_status: approval.status };
+        }
+      }
+    }
     if (decision === "reject") {
+      if (approvalRequest?.status === "pending") {
+        await applyApprovalActionById(
+          approvalRequest.id,
+          "reject",
+          { id: user.id, email: user.email, role: user.role || user.role_name },
+          { companyId, comment: note },
+          client,
+        );
+        await client.query("COMMIT");
+        return { ...session, status: "rejected", approval_status: "rejected" };
+      }
+      if (approvalRequest?.status === "approved") {
+        throw new Error("An approved stocktake variance cannot be rejected");
+      }
       const rejected = await client.query(
         `UPDATE erp_stocktake_sessions SET status = 'rejected', reviewed_at = NOW(),
          reviewed_by = $3, review_note = $4, updated_at = NOW()

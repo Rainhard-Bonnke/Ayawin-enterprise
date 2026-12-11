@@ -53,6 +53,7 @@ export const queryKeys = {
     budgetForecast: (filters: Record<string, unknown> = {}) =>
       ["finance", "budget-forecast", filters] as const,
     fxRevaluations: () => ["finance", "fx-revaluations"] as const,
+    pettyCashReplenishments: () => ["finance", "petty-cash-replenishments"] as const,
     bankReconciliations: () => ["finance", "bank-reconciliations"] as const,
     bankReconciliation: (id: string) => ["finance", "bank-reconciliation", id] as const,
     cashBook: (filters: Record<string, unknown> = {}) => ["finance", "cash-book", filters] as const,
@@ -155,6 +156,7 @@ export const queryKeys = {
     orders: (userId?: string | number) => ["sales", "orders", userId] as const,
     order: (id: string) => ["sales", "order", id] as const,
     customerCreditNotes: () => ["sales", "customer-credit-notes"] as const,
+    badDebtWriteoffs: () => ["sales", "bad-debt-writeoffs"] as const,
     routeClosures: (routeDate?: string, userId?: string | number) =>
       ["sales", "route-closures", routeDate, userId] as const,
   },

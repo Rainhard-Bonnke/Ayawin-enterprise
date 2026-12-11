@@ -23,7 +23,6 @@ import {
   deleteFixedAsset,
   disposeFixedAsset,
   fetchFixedAssets,
-  setFixedAssetStatus,
   type FixedAsset,
   type FixedAssetDisposalInput,
 } from "@/lib/api-v1";
@@ -84,12 +83,7 @@ export function FixedAssetsPage() {
     await assetsQuery.refetch();
   };
   const createAction = useAction({
-    mutationFn: (data: Omit<FixedAsset, "id" | "status">) => createFixedAsset(token!, data),
-    invalidate: [queryKeys.assets.list()],
-  });
-  const statusAction = useAction({
-    mutationFn: (input: { id: string; status: FixedAsset["status"] }) =>
-      setFixedAssetStatus(token!, input.id, input.status),
+    mutationFn: (data: Parameters<typeof createFixedAsset>[1]) => createFixedAsset(token!, data),
     invalidate: [queryKeys.assets.list()],
   });
   const deleteAction = useAction({
@@ -112,7 +106,9 @@ export function FixedAssetsPage() {
     );
   }, [assets, query]);
 
-  const activeAssets = assets.filter((asset) => asset.status === "active");
+  const activeAssets = assets.filter(
+    (asset) => asset.status === "active" && asset.acquisition_approval_status === "approved",
+  );
   const grossValue = activeAssets.reduce((sum, asset) => sum + Number(asset.acquisition_cost), 0);
   const monthlyCharge = activeAssets.reduce((sum, asset) => sum + monthlyDepreciation(asset), 0);
 
@@ -125,24 +121,11 @@ export function FixedAssetsPage() {
         residual_value: Number(formValues.residual_value),
         useful_life_months: Number(formValues.useful_life_months),
       });
-      toast.success("Asset added to the register");
+      toast.success("Asset acquisition submitted for approval");
       setOpen(false);
       createForm.reset(emptyForm);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to save asset");
-    }
-  };
-
-  const toggleStatus = async (asset: FixedAsset) => {
-    if (!token || asset.status === "active") return;
-    try {
-      await statusAction.mutateAsync({
-        id: asset.id,
-        status: "active",
-      });
-      toast.success("Asset restored to active status");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Unable to update asset");
     }
   };
 
@@ -160,16 +143,14 @@ export function FixedAssetsPage() {
   const submitDisposal = async (values: AssetDisposalValues) => {
     if (!token || !disposingAsset) return;
     try {
-      const result = await disposeAction.mutateAsync({
+      await disposeAction.mutateAsync({
         id: disposingAsset.id,
         data: {
           ...values,
           disposal_value: Number(values.disposal_value),
         },
       });
-      toast.success(
-        `Asset disposed: ${result.impact.gain_or_loss >= 0 ? "gain" : "loss"} of ${KES(Math.abs(result.impact.gain_or_loss))}`,
-      );
+      toast.success("Asset disposal submitted for approval");
       setDisposeOpen(false);
       setDisposingAsset(null);
     } catch (err) {
@@ -308,7 +289,6 @@ export function FixedAssetsPage() {
         query={query}
         onSearch={setQuery}
         onDispose={startDisposal}
-        onRestore={(asset) => void toggleStatus(asset)}
         onRemove={(asset) => void remove(asset)}
       />
 
@@ -371,7 +351,7 @@ export function FixedAssetsPage() {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={disposalForm.formState.isSubmitting}>
-                  Confirm disposal
+                  Submit for approval
                 </Button>
               </DialogFooter>
             </form>

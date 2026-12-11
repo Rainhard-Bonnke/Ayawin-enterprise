@@ -1,6 +1,7 @@
 const pool = require("../db");
 const gl = require("./glPostingService");
 const { assertDifferentUser, logAudit } = require("./auditService");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 const DEFAULT_PAYE_BANDS = [
   { min: 0, max: 24000, rate: 10 },
@@ -420,6 +421,13 @@ async function runPayroll({ companyId, userId, payrollMonth, employeeExtras = {}
        WHERE id = $1`,
       [run.id, totalGross, totalDed, totalNet, totalEmployerCost],
     );
+    await persistApprovalRequest({
+      companyId,
+      documentType: "payroll.run_approval",
+      documentId: String(run.id),
+      requestedBy: userId,
+      amount: totalGross,
+    }, client);
 
     await client.query("COMMIT");
     return {
@@ -438,44 +446,19 @@ async function runPayroll({ companyId, userId, payrollMonth, employeeExtras = {}
   }
 }
 
-async function approvePayrollRun({ companyId, userId, runId }) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await client.query(
-      `SELECT * FROM erp_payroll_runs
-       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
-       FOR UPDATE`,
-      [runId, companyId],
-    );
-    const run = result.rows[0];
-    if (!run || run.status !== "calculated") throw new Error("Only a calculated payroll run can be approved");
-    assertDifferentUser(run.created_by, userId);
-    const updated = await client.query(
-      `UPDATE erp_payroll_runs
-       SET status='approved',approved_by=$3,approved_at=NOW(),updated_by=$3,updated_at=NOW()
-       WHERE id=$1 AND company_id=$2
-       RETURNING id,run_no,status,approved_by,approved_at`,
-      [runId, companyId, userId],
-    );
-    await logAudit({
-      companyId,
-      userId,
-      entityType: "erp_payroll_runs",
-      entityId: runId,
-      action: "payroll_run_approved",
-      oldValues: { status: run.status },
-      newValues: { status: "approved", run_no: run.run_no },
-      client,
-    });
-    await client.query("COMMIT");
-    return updated.rows[0];
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+async function approvePayrollRun({ companyId, runId }) {
+  await assertApprovalComplete({
+    companyId,
+    documentType: "payroll.run_approval",
+    documentId: String(runId),
+  });
+  const result = await pool.query(
+    `SELECT id,run_no,status,approved_by,approved_at FROM erp_payroll_runs
+     WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE AND status='approved'`,
+    [runId, companyId],
+  );
+  if (!result.rowCount) throw new Error("Approved payroll run not found");
+  return result.rows[0];
 }
 
 async function lockPayrollRun({ companyId, userId, runId }) {
@@ -521,6 +504,11 @@ async function postPayrollToGl({ companyId, userId, runId }) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await assertApprovalComplete({
+      companyId,
+      documentType: "payroll.run_approval",
+      documentId: String(runId),
+    }, client);
     const runResult = await client.query(
       `SELECT * FROM erp_payroll_runs WHERE id = $1 AND company_id = $2 AND status = 'locked' FOR UPDATE`,
       [runId, companyId],

@@ -1,4 +1,5 @@
 const pool = require("../db");
+const { persistApprovalRequest } = require("./approvalWorkflowService");
 const { logAudit } = require("./auditService");
 
 function buildChecklist(period, counts) {
@@ -420,13 +421,21 @@ async function reopenFiscalPeriod({ companyId, periodId, userId, reason }) {
   try {
     await client.query("BEGIN");
     const result = await client.query(
-      `UPDATE erp_fiscal_periods SET status='open',closed_at=NULL,closed_by=NULL,updated_at=NOW()
-       WHERE id=$1 AND company_id=$2 AND status='closed' RETURNING *`, [periodId,companyId]);
+      `SELECT * FROM erp_fiscal_periods WHERE id=$1 AND company_id=$2 AND status='closed' FOR UPDATE`,
+      [periodId, companyId],
+    );
     if (!result.rowCount) throw new Error("Period not found or not closed");
+    const request = await persistApprovalRequest({
+      companyId,
+      documentType: "finance.period_reopen",
+      documentId: String(periodId),
+      requestedBy: userId,
+      amount: 0,
+    }, client);
     await logAudit({ companyId,userId,entityType:"erp_fiscal_periods",entityId:periodId,
-      action:"reopen",newValues:{reason:String(reason).trim(),period:result.rows[0]},client });
+      action:"reopen_requested",newValues:{reason:String(reason).trim(),approval_request_id:request.id},client });
     await client.query("COMMIT");
-    return result.rows[0];
+    return { ...result.rows[0], approval_status: request.status };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

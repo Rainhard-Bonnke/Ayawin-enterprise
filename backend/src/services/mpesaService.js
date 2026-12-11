@@ -45,7 +45,7 @@ async function createStkRequest({ companyId, userId, invoiceId, phone, amount, i
   try {
     await client.query("BEGIN");
     const invoiceResult = await client.query(
-      `SELECT id, customer_id, invoice_no, total_amount, amount_paid, credited_amount, status
+      `SELECT id, customer_id, invoice_no, total_amount, amount_paid, credited_amount, written_off_amount, status
        FROM erp_customer_invoices
        WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE FOR UPDATE`,
       [invoiceId, companyId],
@@ -83,7 +83,8 @@ async function createStkRequest({ companyId, userId, invoiceId, phone, amount, i
     if (!["posted", "partial", "overdue"].includes(invoice.status)) {
       throw new Error("M-Pesa payments require an open posted invoice");
     }
-    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid || 0) - Number(invoice.credited_amount || 0);
+    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid || 0)
+      - Number(invoice.credited_amount || 0) - Number(invoice.written_off_amount || 0);
     if (!Number.isFinite(outstanding) || outstanding <= 0) {
       throw new Error("Invoice has no outstanding balance");
     }
@@ -595,7 +596,7 @@ async function receiveC2bConfirmation({ companyId, token, payload }) {
     `SELECT inv.id, inv.customer_id FROM erp_customer_invoices inv
      WHERE inv.company_id = $1 AND inv.invoice_no = $2 AND inv.is_deleted = FALSE
        AND inv.status IN ('posted','partial','overdue')
-       AND GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount, 0) > 0
+       AND GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount - inv.written_off_amount, 0) > 0
      LIMIT 1`,
     [companyId, reference],
   );

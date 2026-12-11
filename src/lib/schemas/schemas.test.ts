@@ -108,12 +108,14 @@ describe("supplierBillSchema", () => {
 describe("supplierPaymentSchema", () => {
   it("requires supplier, bank account, valid date and a positive bill allocation", () => {
     const payment = {
-      vendor_id: "supplier-1", bank_account_id: "bank-1", payment_date: "2026-11-01",
+      vendor_id: "supplier-1", bank_account_id: "bank-1", payment_method: "bank", payment_date: "2026-11-01",
       reference_no: "BANK-001", allocations: [{ bill_id: "bill-1", amount: 20.25 }],
     };
     expect(supplierPaymentSchema.safeParse(payment).success).toBe(true);
     expect(supplierPaymentSchema.safeParse({ ...payment, allocations: [{ bill_id: "bill-1", amount: 0 }] }).success).toBe(false);
     expect(supplierPaymentSchema.safeParse({ ...payment, payment_date: "2026-02-30" }).success).toBe(false);
+    expect(supplierPaymentSchema.safeParse({ ...payment, payment_method: "cheque", reference_no: "" }).success).toBe(false);
+    expect(supplierPaymentSchema.safeParse({ ...payment, payment_method: "cheque" }).success).toBe(true);
   });
 });
 

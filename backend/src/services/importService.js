@@ -51,8 +51,11 @@ async function processImport({ companyId, userId, entityType, rows, fileName }) 
   if (!handler) throw new Error(`Unsupported entity type: ${entityType}`);
 
   const jobResult = await pool.query(
-    `INSERT INTO erp_import_jobs (company_id, entity_type, file_name, status, total_rows, created_by)
-     VALUES ($1,$2,$3,'processing',$4,$5) RETURNING *`,
+    `INSERT INTO erp_import_jobs
+       (company_id, entity_type, import_type, file_name, source_file, status,
+        total_rows, row_count, success_rows, error_rows, error_count, report, created_by)
+     VALUES ($1,$2,$2,$3,$3,'processing',$4,$4,0,0,0,'{}'::jsonb,$5)
+     RETURNING *`,
     [companyId, entityType, fileName, rows.length, userId],
   );
   const job = jobResult.rows[0];
@@ -80,7 +83,10 @@ async function processImport({ companyId, userId, entityType, rows, fileName }) 
   }
 
   await pool.query(
-    `UPDATE erp_import_jobs SET status = $2, success_rows = $3, error_rows = $4, errors = $5::jsonb, updated_at = NOW()
+    `UPDATE erp_import_jobs
+     SET status = $2, success_rows = $3, error_rows = $4, errors = $5::jsonb,
+         error_count = $4, report = jsonb_build_object('errors',$5::jsonb,'success',$3),
+         applied_at=NOW(), updated_at=NOW()
      WHERE id = $1`,
     [
       job.id,

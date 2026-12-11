@@ -13,7 +13,7 @@ async function listActivities(companyId, status = "open") {
     `SELECT a.*, inv.invoice_no, inv.due_date, inv.total_amount, inv.amount_paid,
             c.name AS customer_name, creator.full_name AS created_by_name,
             completer.full_name AS completed_by_name,
-            GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount, 0) AS current_outstanding
+            GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount - inv.written_off_amount, 0) AS current_outstanding
      FROM erp_ar_collection_activities a
      JOIN erp_customer_invoices inv ON inv.id = a.invoice_id AND inv.company_id = a.company_id
      JOIN erp_customers c ON c.id = a.customer_id AND c.company_id = a.company_id
@@ -42,12 +42,13 @@ async function createActivity({ companyId, user, invoiceId, activityType, summar
   try {
     await client.query("BEGIN");
     const invoiceResult = await client.query(
-      `SELECT id, customer_id, total_amount, amount_paid, status FROM erp_customer_invoices
+      `SELECT id, customer_id, total_amount, amount_paid, credited_amount, written_off_amount, status FROM erp_customer_invoices
        WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE FOR UPDATE`, [invoiceId, companyId],
     );
     const invoice = invoiceResult.rows[0];
     if (!invoice || !["posted", "partial", "overdue"].includes(invoice.status)) throw new Error("Select an open posted invoice");
-    const outstanding = Math.max(0, Number(invoice.total_amount) - Number(invoice.amount_paid) - Number(invoice.credited_amount));
+    const outstanding = Math.max(0, Number(invoice.total_amount) - Number(invoice.amount_paid)
+      - Number(invoice.credited_amount) - Number(invoice.written_off_amount || 0));
     if (promiseValue !== null && promiseValue > outstanding + 0.005) throw new Error("Promised amount exceeds the current invoice balance");
     const created = await client.query(
       `INSERT INTO erp_ar_collection_activities
@@ -92,14 +93,14 @@ async function queueDunningReminders({ companyId, userId, asOfDate = new Date().
   }
   const overdue = await pool.query(
     `SELECT invoice.id, invoice.invoice_no, invoice.due_date, invoice.currency_code,
-            GREATEST(invoice.total_amount - invoice.amount_paid - invoice.credited_amount, 0) AS outstanding,
+            GREATEST(invoice.total_amount - invoice.amount_paid - invoice.credited_amount - invoice.written_off_amount, 0) AS outstanding,
             customer.name AS customer_name, customer.email, customer.phone
      FROM erp_customer_invoices invoice
      JOIN erp_customers customer ON customer.id = invoice.customer_id AND customer.company_id = invoice.company_id
      WHERE invoice.company_id = $1 AND invoice.is_deleted = FALSE
        AND invoice.status IN ('posted','partial','overdue')
        AND invoice.due_date < $2::date
-       AND invoice.total_amount > invoice.amount_paid + invoice.credited_amount
+       AND invoice.total_amount > invoice.amount_paid + invoice.credited_amount + invoice.written_off_amount
      ORDER BY invoice.due_date, invoice.invoice_no LIMIT 500`,
     [companyId, asOfDate],
   );

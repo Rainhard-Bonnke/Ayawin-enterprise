@@ -12,10 +12,6 @@ export function useHrPayrollActions(token: string, runId?: string) {
       mutationFn: (month: string) => v1Api.hr.createPayrollRun(token, month),
       invalidate: [queryKeys.hr.payrollRuns()],
     }),
-    approveRun: useAction({
-      mutationFn: () => v1Api.hr.approvePayrollRun(token, runId!),
-      invalidate,
-    }),
     lockRun: useAction({
       mutationFn: () => v1Api.hr.lockPayrollRun(token, runId!),
       invalidate,

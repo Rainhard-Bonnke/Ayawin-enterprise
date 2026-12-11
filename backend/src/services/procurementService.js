@@ -3,6 +3,7 @@ const { recordReceipt } = require("./inventoryService");
 const gl = require("./glPostingService");
 const etimsEvents = require("./etimsEventService");
 const { roundMoney } = require("../lib/money");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 async function nextDocNo(client, companyId, table, column, prefix) {
   const result = await client.query(
@@ -49,7 +50,7 @@ async function createPurchaseRequisition({ companyId, userId, branchId, vendorId
     const header = await client.query(
       `INSERT INTO erp_purchase_requisitions (
          company_id, branch_id, requester_id, requisition_no, required_date, status, notes, created_by
-       ) VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7)
+       ) VALUES ($1, $2, $3, $4, $5, 'submitted', $6, $7)
        RETURNING *`,
       [companyId, branchId || null, userId, requisitionNo, requiredDate || null, notes || null, userId],
     );
@@ -62,6 +63,17 @@ async function createPurchaseRequisition({ companyId, userId, branchId, vendorId
         [companyId, header.rows[0].id, lineNo++, line.item_id, Number(line.quantity), Number(line.estimated_unit_cost || 0), line.warehouse_id || null, userId],
       );
     }
+    const estimatedAmount = lines.reduce(
+      (sum, line) => sum + Number(line.quantity) * Number(line.estimated_unit_cost || 0),
+      0,
+    );
+    await persistApprovalRequest({
+      companyId,
+      documentType: "procurement.requisition",
+      documentId: String(header.rows[0].id),
+      requestedBy: userId,
+      amount: estimatedAmount,
+    }, client);
     await client.query("COMMIT");
     return header.rows[0];
   } catch (error) {
@@ -73,26 +85,18 @@ async function createPurchaseRequisition({ companyId, userId, branchId, vendorId
 }
 
 async function approvePurchaseRequisition({ companyId, userId, requisitionId }) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const requisition = await client.query(
-      `UPDATE erp_purchase_requisitions
-       SET status = 'approved', updated_at = NOW(), updated_by = $3
-       WHERE id = $1 AND company_id = $2 AND status IN ('draft','submitted')
-         AND EXISTS (SELECT 1 FROM erp_purchase_requisition_lines WHERE requisition_id = $1 AND is_deleted = FALSE)
-       RETURNING *`,
-      [requisitionId, companyId, userId],
-    );
-    if (!requisition.rowCount) throw new Error("Requisition not found, empty, or cannot be approved");
-    await client.query("COMMIT");
-    return requisition.rows[0];
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  await assertApprovalComplete({
+    companyId,
+    documentType: "procurement.requisition",
+    documentId: String(requisitionId),
+  });
+  const result = await pool.query(
+    `SELECT * FROM erp_purchase_requisitions
+     WHERE id=$1 AND company_id=$2 AND status='approved' AND is_deleted=FALSE`,
+    [requisitionId, companyId],
+  );
+  if (!result.rowCount) throw new Error("Approved requisition not found");
+  return result.rows[0];
 }
 
 async function createPurchaseOrder({
@@ -145,7 +149,7 @@ async function createPurchaseOrder({
       `INSERT INTO erp_purchase_orders (
          company_id, vendor_id, warehouse_id, requisition_id, po_number, expected_date,
          status, subtotal, total_amount, notes, created_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,'draft',$7,$7,$8,$9) RETURNING *`,
+       ) VALUES ($1,$2,$3,$4,$5,$6,'submitted',$7,$7,$8,$9) RETURNING *`,
       [
         companyId,
         vendorId,
@@ -171,6 +175,13 @@ async function createPurchaseOrder({
       );
     }
 
+    await persistApprovalRequest({
+      companyId,
+      documentType: "procurement.po_approval",
+      documentId: String(po.id),
+      requestedBy: userId,
+      amount: subtotal,
+    }, client);
     await client.query("COMMIT");
     return po;
   } catch (err) {
@@ -182,25 +193,18 @@ async function createPurchaseOrder({
 }
 
 async function approvePurchaseOrder({ companyId, userId, poId }) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await client.query(
-      `UPDATE erp_purchase_orders po SET status = 'approved', updated_at = NOW(), updated_by = $3
-       WHERE po.id = $1 AND po.company_id = $2 AND po.status IN ('draft','submitted')
-         AND EXISTS (SELECT 1 FROM erp_purchase_order_lines l WHERE l.purchase_order_id = po.id AND l.is_deleted = FALSE)
-       RETURNING po.*`,
-      [poId, companyId, userId],
-    );
-    if (!result.rowCount) throw new Error("PO not found, empty, or cannot be approved");
-    await client.query("COMMIT");
-    return result.rows[0];
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release();
-  }
+  await assertApprovalComplete({
+    companyId,
+    documentType: "procurement.po_approval",
+    documentId: String(poId),
+  });
+  const result = await pool.query(
+    `SELECT * FROM erp_purchase_orders
+     WHERE id=$1 AND company_id=$2 AND status='approved' AND is_deleted=FALSE`,
+    [poId, companyId],
+  );
+  if (!result.rowCount) throw new Error("Approved purchase order not found");
+  return result.rows[0];
 }
 
 async function createRfqFromRequisition({ companyId, userId, requisitionId, vendorIds = [], dueDate = null, notes = null }) {
@@ -356,32 +360,27 @@ async function awardRfq({ companyId, userId, rfqId, quoteId, justification }) {
   try {
     await client.query("BEGIN");
     const rfq = await client.query(
-      `SELECT * FROM erp_rfq_headers WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE FOR UPDATE`,
+      `SELECT * FROM erp_rfq_headers
+       WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE AND status IN ('sent','open') FOR UPDATE`,
       [rfqId, companyId],
     );
-    if (!rfq.rowCount) throw new Error("RFQ not found");
+    if (!rfq.rowCount) throw new Error("Open RFQ not found");
     const quote = await client.query(
-      `UPDATE erp_rfq_quotes SET status = 'awarded', awarded_by = $3, awarded_at = NOW(), justification = $4
-       WHERE id = $1 AND rfq_id = $2 AND company_id = $3
+      `UPDATE erp_rfq_quotes SET justification = $4
+       WHERE id = $1 AND rfq_id = $2 AND company_id = $3 AND status = 'submitted'
        RETURNING *`,
       [quoteId, rfqId, companyId, String(justification || "Lowest total compliant quote").slice(0, 1000)],
     );
     if (!quote.rowCount) throw new Error("Winning quote not found for this RFQ");
-    await client.query(
-      `UPDATE erp_rfq_quotes SET status = 'rejected'
-       WHERE rfq_id = $1 AND company_id = $2 AND id <> $3`,
-      [rfqId, companyId, quoteId],
-    );
-    await client.query(
-      `UPDATE erp_rfq_participants SET status = 'awarded' WHERE rfq_id = $1 AND company_id = $2 AND vendor_id = $3`,
-      [rfqId, companyId, quote.rows[0].vendor_id],
-    );
-    await client.query(
-      `UPDATE erp_rfq_headers SET status = 'awarded', updated_at = NOW(), updated_by = $3 WHERE id = $1 AND company_id = $2`,
-      [rfqId, companyId, userId],
-    );
+    const approvalRequest = await persistApprovalRequest({
+      companyId,
+      documentType: "procurement.rfq_award",
+      documentId: String(quoteId),
+      requestedBy: userId,
+      amount: Number(quote.rows[0].total_amount),
+    }, client);
     await client.query("COMMIT");
-    return { ...quote.rows[0], status: "awarded" };
+    return { ...quote.rows[0], approval_status: approvalRequest.status };
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
@@ -414,7 +413,7 @@ async function createPurchaseOrderFromRfq({ companyId, userId, rfqId, quoteId, e
     const total = quoteLines.rows.reduce((sum, line) => sum + Number(line.line_total || 0), 0);
     const po = await client.query(
       `INSERT INTO erp_purchase_orders (company_id, vendor_id, po_number, expected_date, status, subtotal, total_amount, notes, created_by, version_no)
-       VALUES ($1, $2, $3, $4, 'approved', $5, $5, $6, $7, 1) RETURNING *`,
+       VALUES ($1, $2, $3, $4, 'submitted', $5, $5, $6, $7, 1) RETURNING *`,
       [companyId, quote.rows[0].vendor_id, poNumber, expectedDate, total, notes || null, userId],
     );
     let lineNo = 1;
@@ -425,6 +424,13 @@ async function createPurchaseOrderFromRfq({ companyId, userId, rfqId, quoteId, e
         [companyId, po.rows[0].id, lineNo++, row.item_id, Number(row.quantity), Number(row.unit_price), Number(row.line_total), userId],
       );
     }
+    await persistApprovalRequest({
+      companyId,
+      documentType: "procurement.po_approval",
+      documentId: String(po.rows[0].id),
+      requestedBy: userId,
+      amount: total,
+    }, client);
     await client.query("COMMIT");
     return po.rows[0];
   } catch (err) {

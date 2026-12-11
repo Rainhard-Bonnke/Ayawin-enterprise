@@ -6,6 +6,9 @@ dotenv.config({ path: path.resolve(__dirname, "..", ".env") });
 const poolConfig = process.env.DATABASE_URL
   ? {
       connectionString: process.env.DATABASE_URL,
+      ...(process.env.DATABASE_APP_USER
+        ? { user: process.env.DATABASE_APP_USER, password: process.env.DATABASE_APP_PASSWORD }
+        : {}),
       ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
       max: Number(process.env.PG_POOL_MAX || 20),
       idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
@@ -14,8 +17,8 @@ const poolConfig = process.env.DATABASE_URL
   : {
       host: process.env.DATABASE_HOST || "localhost",
       port: process.env.DATABASE_PORT ? Number(process.env.DATABASE_PORT) : 5432,
-      user: process.env.DATABASE_USER,
-      password: process.env.DATABASE_PASSWORD,
+      user: process.env.DATABASE_APP_USER || process.env.DATABASE_USER,
+      password: process.env.DATABASE_APP_PASSWORD || process.env.DATABASE_PASSWORD,
       database: process.env.DATABASE_DB || "ayawin_enterprise",
       ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
       max: Number(process.env.PG_POOL_MAX || 20),

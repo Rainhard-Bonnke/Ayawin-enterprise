@@ -1,4 +1,3 @@
-import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -24,7 +23,6 @@ export function PurchaseOrdersTable({
   totalItems,
   pageSize,
   onPageChange,
-  onApprove,
   onReceive,
   query,
   onQueryChange,
@@ -40,7 +38,6 @@ export function PurchaseOrdersTable({
   totalItems: number;
   pageSize: number;
   onPageChange: (page: number) => void;
-  onApprove: (order: ProcurementOrderRow) => void;
   onReceive: (order: ProcurementOrderRow) => void;
   query: string;
   onQueryChange: (query: string) => void;
@@ -64,7 +61,7 @@ export function PurchaseOrdersTable({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All statuses</SelectItem>
-              {["Draft", "Approved", "Sent", "Received", "Invoiced"].map((value) => (
+              {["Pending Approval", "Draft", "Approved", "Sent", "Received", "Invoiced"].map((value) => (
                 <SelectItem key={value} value={value}>
                   {value}
                 </SelectItem>
@@ -119,21 +116,11 @@ export function PurchaseOrdersTable({
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
-                      <ConfirmActionDialog
-                        title="Approve purchase order?"
-                        description="Moves the PO to Approved for sending to the supplier."
-                        confirmLabel="Approve"
-                        onConfirm={() => onApprove(order)}
-                      >
-                        <Button variant="ghost" size="sm" disabled={order.status !== "Draft"}>
-                          Approve
-                        </Button>
-                      </ConfirmActionDialog>
                       <Button
                         variant="ghost"
                         size="sm"
                         disabled={
-                          !order.internal_id || !["Sent", "Approved"].includes(order.status)
+                          !order.internal_id || !["Sent", "Approved", "Partial"].includes(order.status)
                         }
                         onClick={() => onReceive(order)}
                       >

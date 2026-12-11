@@ -1,6 +1,21 @@
 const PDFDocument = require("pdfkit");
 const crypto = require("crypto");
 const pool = require("../db");
+const { createObjectStorage } = require("./objectStorageService");
+const { nextDocumentNo } = require("./documentNumberingService");
+
+const SUPPORTED_DOCUMENT_TYPES = new Set([
+  "tax_invoice",
+  "customer_statement",
+  "credit_note",
+  "official_receipt",
+  "delivery_note",
+  "purchase_order",
+  "goods_received_note",
+  "payslip",
+  "journal_voucher",
+  "payment_voucher",
+]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
   return verificationUrl || `${type}:${id}`;
@@ -174,6 +189,8 @@ async function persistFinalDocument({
   }
   const sha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
   const storageKey = `documents/${companyId}/${documentType}/${documentNumber}/${Date.now()}-${sha256.slice(0, 12)}.pdf`;
+  const objectStorage = createObjectStorage();
+  await objectStorage.put(storageKey, pdfBuffer);
   const result = await db.query(
     `INSERT INTO erp_documents
       (company_id, document_type, document_id, document_number, sha256, storage_key, version, status, created_by)
@@ -211,9 +228,294 @@ async function listDocumentRecords(
   return result.rows;
 }
 
+async function getCompanySnapshot(companyId, db) {
+  const result = await db.query(
+    `SELECT c.name, c.legal_name, c.tax_registration_no, c.base_currency_code,
+            b.address_line1, b.address_line2, b.city, b.country_code, b.phone, b.email
+     FROM erp_companies c
+     LEFT JOIN LATERAL (
+       SELECT * FROM erp_branches
+       WHERE company_id=c.id AND is_head_office=TRUE AND is_active=TRUE AND is_deleted=FALSE
+       ORDER BY created_at LIMIT 1
+     ) b ON TRUE
+     WHERE c.id=$1 AND c.is_active=TRUE AND c.is_deleted=FALSE`,
+    [companyId],
+  );
+  if (!result.rowCount) throw new Error("Company was not found");
+  const row = result.rows[0];
+  return {
+    name: row.legal_name || row.name,
+    taxRegistrationNo: row.tax_registration_no,
+    address: [row.address_line1, row.address_line2, row.city, row.country_code].filter(Boolean).join(", "),
+    contacts: [row.phone, row.email].filter(Boolean).join(" · "),
+  };
+}
+
+async function loadDocumentPayload({ companyId, documentType, documentId, db = pool, reprint = false }) {
+  if (!SUPPORTED_DOCUMENT_TYPES.has(documentType)) {
+    throw new Error(`Unsupported document type: ${documentType}`);
+  }
+  const company = await getCompanySnapshot(companyId, db);
+  let header;
+  let parties;
+  let lines;
+  let totals;
+  let title;
+  let preparedBy = "System";
+  let approvedBy = "Not recorded";
+  let number;
+  let issuedAt = new Date().toISOString().slice(0, 10);
+
+  if (documentType === "tax_invoice" || documentType === "customer_statement") {
+    if (documentType === "tax_invoice") {
+      const invoice = await db.query(
+        `SELECT i.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone,
+                creator.full_name AS prepared_name
+         FROM erp_customer_invoices i
+         JOIN erp_customers c ON c.id=i.customer_id AND c.company_id=i.company_id
+         LEFT JOIN erp_users creator ON creator.id=i.created_by
+         WHERE i.id=$1 AND i.company_id=$2 AND i.is_deleted=FALSE`,
+        [documentId, companyId],
+      );
+      header = invoice.rows[0];
+      if (!header) throw new Error("Tax invoice was not found");
+      const invoiceLines = await db.query(
+        `SELECT l.*, i.name AS item_name
+         FROM erp_customer_invoice_lines l
+         JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+         WHERE l.invoice_id=$1 AND l.company_id=$2 ORDER BY l.line_no`,
+        [documentId, companyId],
+      );
+      lines = invoiceLines.rows.map((line) => ({
+        description: line.item_name,
+        quantity: Number(line.quantity),
+        unitPrice: Number(line.unit_price),
+        amount: Number(line.line_total),
+      }));
+      parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+      totals = { subtotal: Number(header.subtotal), tax: Number(header.tax_amount), total: Number(header.total_amount) };
+      title = "Tax Invoice";
+      number = header.invoice_no;
+      issuedAt = header.invoice_date;
+      preparedBy = header.prepared_name || preparedBy;
+      approvedBy = header.status === "posted" ? "Approved / Posted" : "Pending approval";
+    } else {
+      const customer = await db.query(
+        `SELECT c.* FROM erp_customers c WHERE c.id=$1 AND c.company_id=$2 AND c.is_deleted=FALSE`,
+        [documentId, companyId],
+      );
+      header = customer.rows[0];
+      if (!header) throw new Error("Customer was not found");
+      const invoiceLines = await db.query(
+        `SELECT invoice_no AS description, invoice_date, GREATEST(total_amount-amount_paid-credited_amount-written_off_amount,0) AS amount
+         FROM erp_customer_invoices
+         WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE
+           AND status IN ('posted','partial','overdue','paid')
+         ORDER BY invoice_date`,
+        [companyId, documentId],
+      );
+      const openTotal = invoiceLines.rows.reduce((sum, line) => sum + Number(line.amount), 0);
+      lines = invoiceLines.rows.length ? invoiceLines.rows.map((line) => ({
+        description: `${line.description} (${line.invoice_date})`,
+        quantity: 1,
+        unitPrice: Number(line.amount),
+        amount: Number(line.amount),
+      })) : [{ description: "No open balances", quantity: 1, unitPrice: 0, amount: 0 }];
+      parties = { name: header.name, email: header.email, contact: header.phone };
+      totals = { subtotal: openTotal, tax: 0, total: openTotal };
+      title = "Customer Statement";
+      number = await nextDocumentNo(db, { companyId, docType: "customer_statement", prefix: "STMT" });
+    }
+  } else if (documentType === "credit_note") {
+    const note = await db.query(
+      `SELECT n.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_customer_credit_notes n JOIN erp_customers c ON c.id=n.customer_id AND c.company_id=n.company_id
+       WHERE n.id=$1 AND n.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = note.rows[0];
+    if (!header) throw new Error("Credit note was not found");
+    const noteLines = await db.query(
+      `SELECT l.quantity,l.unit_price,l.line_total,i.name AS item_name
+       FROM erp_customer_credit_note_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.credit_note_id=$1 AND l.company_id=$2 ORDER BY l.created_at`,
+      [documentId, companyId],
+    );
+    lines = noteLines.rows.map((line) => ({
+      description: line.item_name, quantity: Number(line.quantity), unitPrice: Number(line.unit_price), amount: Number(line.line_total),
+    }));
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.subtotal || 0), tax: Number(header.tax_amount || 0), total: Number(header.total_amount || 0) };
+    title = "Credit Note"; number = header.credit_note_no; issuedAt = header.credit_date;
+  } else if (documentType === "official_receipt") {
+    const receipt = await db.query(
+      `SELECT r.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_customer_receipts r JOIN erp_customers c ON c.id=r.customer_id AND c.company_id=r.company_id
+       WHERE r.id=$1 AND r.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = receipt.rows[0];
+    if (!header) throw new Error("Official receipt was not found");
+    lines = [{ description: `Payment by ${header.payment_method}`, quantity: 1, unitPrice: Number(header.amount), amount: Number(header.amount) }];
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.amount), tax: 0, total: Number(header.amount) };
+    title = "Official Receipt"; number = header.receipt_no; issuedAt = header.receipt_date;
+  } else if (documentType === "delivery_note") {
+    const delivery = await db.query(
+      `SELECT d.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_delivery_notes d JOIN erp_customers c ON c.id=d.customer_id AND c.company_id=d.company_id
+       WHERE d.id=$1 AND d.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = delivery.rows[0];
+    if (!header) throw new Error("Delivery note was not found");
+    const deliveryLines = await db.query(
+      `SELECT l.quantity_delivered,i.name AS item_name,i.item_code
+       FROM erp_delivery_note_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.delivery_note_id=$1 AND l.company_id=$2`,
+      [documentId, companyId],
+    );
+    lines = deliveryLines.rows.map((line) => ({
+      description: `${line.item_code || ""} ${line.item_name}`.trim(),
+      quantity: Number(line.quantity_delivered),
+      unitPrice: 0,
+      amount: 0,
+    }));
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: 0, tax: 0, total: 0 };
+    title = "Delivery Note"; number = header.delivery_no; issuedAt = header.delivery_date;
+  } else if (documentType === "purchase_order") {
+    const po = await db.query(
+      `SELECT po.*, v.name AS party_name, v.email AS party_email, v.phone AS party_phone
+       FROM erp_purchase_orders po JOIN erp_vendors v ON v.id=po.vendor_id AND v.company_id=po.company_id
+       WHERE po.id=$1 AND po.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = po.rows[0];
+    if (!header) throw new Error("Purchase order was not found");
+    const poLines = await db.query(
+      `SELECT l.quantity,l.unit_price,l.line_total,i.name AS item_name
+       FROM erp_purchase_order_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.purchase_order_id=$1 AND l.company_id=$2`,
+      [documentId, companyId],
+    );
+    lines = poLines.rows.map((line) => ({
+      description: line.item_name, quantity: Number(line.quantity), unitPrice: Number(line.unit_price), amount: Number(line.line_total),
+    }));
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.subtotal || 0), tax: Number(header.tax_amount || 0), total: Number(header.total_amount || 0) };
+    title = "Purchase Order"; number = header.po_number; issuedAt = header.order_date;
+  } else if (documentType === "goods_received_note") {
+    const grn = await db.query(
+      `SELECT g.*, v.name AS party_name, v.email AS party_email, v.phone AS party_phone
+       FROM erp_goods_receipts g
+       JOIN erp_purchase_orders po ON po.id=g.purchase_order_id AND po.company_id=g.company_id
+       JOIN erp_vendors v ON v.id=po.vendor_id AND v.company_id=po.company_id
+       WHERE g.id=$1 AND g.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = grn.rows[0];
+    if (!header) throw new Error("Goods received note was not found");
+    const grnLines = await db.query(
+      `SELECT l.quantity,l.unit_cost,i.name AS item_name,i.item_code
+       FROM erp_goods_receipt_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.goods_receipt_id=$1 AND l.company_id=$2 AND l.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    lines = grnLines.rows.map((line) => {
+      const amount = Number(line.quantity) * Number(line.unit_cost);
+      return { description: `${line.item_code || ""} ${line.item_name}`.trim(), quantity: Number(line.quantity), unitPrice: Number(line.unit_cost), amount };
+    });
+    const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal, tax: 0, total: subtotal };
+    title = "Goods Received Note"; number = header.grn_number; issuedAt = header.received_date;
+  } else if (documentType === "payslip") {
+    const payslip = await db.query(
+      `SELECT p.*, e.employee_no,e.first_name,e.last_name,e.work_email,
+              pr.run_no,pr.payroll_month,pr.approved_by
+       FROM erp_payslips p
+       JOIN erp_employees e ON e.id=p.employee_id AND e.company_id=p.company_id
+       JOIN erp_payroll_runs pr ON pr.id=p.payroll_run_id AND pr.company_id=p.company_id
+       WHERE p.id=$1 AND p.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = payslip.rows[0];
+    if (!header) throw new Error("Payslip was not found");
+    lines = [
+      { description: "Gross pay", quantity: 1, unitPrice: Number(header.gross_pay), amount: Number(header.gross_pay) },
+      { description: "PAYE", quantity: 1, unitPrice: -Number(header.paye), amount: -Number(header.paye) },
+      { description: "NSSF", quantity: 1, unitPrice: -Number(header.nssf), amount: -Number(header.nssf) },
+      { description: "SHA/NHIF", quantity: 1, unitPrice: -(Number(header.nhif || 0)), amount: -(Number(header.nhif || 0)) },
+      { description: "Housing levy", quantity: 1, unitPrice: -Number(header.housing_levy), amount: -Number(header.housing_levy) },
+      { description: "Net pay", quantity: 1, unitPrice: Number(header.net_pay), amount: Number(header.net_pay) },
+    ];
+    parties = { name: `${header.first_name} ${header.last_name}`, email: header.work_email, contact: header.employee_no };
+    totals = { subtotal: Number(header.gross_pay), tax: 0, total: Number(header.net_pay) };
+    title = "Payslip"; number = `${header.run_no}-${header.employee_no}`; issuedAt = header.payroll_month;
+  } else if (documentType === "journal_voucher") {
+    const journal = await db.query(
+      `SELECT j.* FROM erp_journals j WHERE j.id=$1 AND j.company_id=$2 AND j.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    header = journal.rows[0];
+    if (!header) throw new Error("Journal voucher was not found");
+    const journalLines = await db.query(
+      `SELECT jl.description,jl.debit,jl.credit,a.account_code,a.account_name
+       FROM erp_journal_lines jl JOIN erp_chart_of_accounts a ON a.id=jl.account_id AND a.company_id=jl.company_id
+       WHERE jl.journal_id=$1 AND jl.company_id=$2 ORDER BY jl.line_no`,
+      [documentId, companyId],
+    );
+    lines = journalLines.rows.map((line) => ({
+      description: `${line.account_code} ${line.account_name}${line.description ? ` - ${line.description}` : ""}`,
+      quantity: 1,
+      unitPrice: Number(line.debit || line.credit),
+      amount: Number(line.debit || line.credit),
+    }));
+    parties = { name: header.description || "Journal voucher", contact: header.reference_no || "" };
+    totals = { subtotal: Number(header.total_debit), tax: 0, total: Number(header.total_debit) };
+    title = "Journal Voucher"; number = header.journal_no; issuedAt = header.entry_date;
+  } else if (documentType === "payment_voucher") {
+    const payment = await db.query(
+      `SELECT p.*, v.name AS party_name, v.email AS party_email, v.phone AS party_phone
+       FROM erp_supplier_payments p JOIN erp_vendors v ON v.id=p.vendor_id AND v.company_id=p.company_id
+       WHERE p.id=$1 AND p.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = payment.rows[0];
+    if (!header) throw new Error("Payment voucher was not found");
+    lines = [{
+      description: `Supplier payment ${header.reference_no || header.payment_no}`,
+      quantity: 1,
+      unitPrice: Number(header.amount),
+      amount: Number(header.amount),
+    }];
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.amount), tax: 0, total: Number(header.amount) };
+    title = "Payment Voucher"; number = header.payment_no; issuedAt = header.payment_date;
+  } else {
+    throw new Error(`Real loader not implemented for ${documentType}`);
+  }
+
+  if (!lines || lines.length === 0) throw new Error("The document has no real lines");
+  const status = reprint ? "COPY" : "FINAL";
+  const existing = await db.query(
+    `SELECT document_number FROM erp_documents
+     WHERE company_id=$1 AND document_type=$2 AND document_id=$3
+     ORDER BY version DESC LIMIT 1`,
+    [companyId, documentType, documentId],
+  );
+  if (reprint && existing.rowCount) number = existing.rows[0].document_number;
+  if (!number) number = await nextDocumentNo(db, { companyId, docType: documentType, prefix: title.replace(/\s+/g, "").slice(0, 8).toUpperCase() });
+
+  return { company, documentType, title, number, issuedAt, status, parties, lines, totals, preparedBy, approvedBy, reprint };
+}
+
 module.exports = {
   renderDocumentPdf,
   buildQrPayload,
   persistFinalDocument,
   listDocumentRecords,
+  SUPPORTED_DOCUMENT_TYPES,
+  loadDocumentPayload,
 };

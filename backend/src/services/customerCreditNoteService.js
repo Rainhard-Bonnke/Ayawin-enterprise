@@ -6,6 +6,7 @@ const { logAudit, assertDifferentUser } = require("./auditService");
 const { nextDocumentNo } = require("./documentNumberingService");
 const { roundMoney, sumMoney, lineMoney, toMinorUnits } = require("../lib/money");
 const integration = require("./integrationService");
+const { persistApprovalRequest, assertApprovalComplete } = require("./approvalWorkflowService");
 
 const money = roundMoney;
 const dateShape = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
@@ -19,8 +20,8 @@ async function getSetup(companyId) {
     pool.query(
       `SELECT inv.id, inv.invoice_no, inv.invoice_date, inv.due_date, inv.customer_id,
               c.name AS customer_name, inv.currency_code, inv.total_amount, inv.amount_paid,
-              inv.credited_amount, inv.delivery_note_id, d.delivery_no,
-              GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount - COALESCE(drafts.amount,0),0) AS creditable_balance
+              inv.credited_amount, inv.written_off_amount, inv.delivery_note_id, d.delivery_no,
+              GREATEST(inv.total_amount - inv.amount_paid - inv.credited_amount - inv.written_off_amount - COALESCE(drafts.amount,0),0) AS creditable_balance
        FROM erp_customer_invoices inv
        JOIN erp_customers c ON c.id = inv.customer_id AND c.company_id = inv.company_id
        JOIN erp_delivery_notes d ON d.id = inv.delivery_note_id AND d.company_id = inv.company_id AND d.status = 'posted'
@@ -30,7 +31,7 @@ async function getSetup(companyId) {
        ) drafts ON TRUE
        WHERE inv.company_id = $1 AND inv.is_deleted = FALSE AND inv.status IN ('posted','partial','overdue','paid','credited')
          AND inv.currency_code = 'KES'
-         AND (inv.total_amount - inv.amount_paid - inv.credited_amount - COALESCE(drafts.amount,0) > 0
+         AND (inv.total_amount - inv.amount_paid - inv.credited_amount - inv.written_off_amount - COALESCE(drafts.amount,0) > 0
            OR inv.status = 'paid')
        ORDER BY inv.invoice_date DESC, inv.invoice_no`, [companyId],
     ),
@@ -272,7 +273,8 @@ async function createDraft({ companyId, user, invoiceId, creditDate, reason, lin
       `SELECT COALESCE(SUM(total_amount - refund_amount),0) AS amount FROM erp_customer_credit_notes
        WHERE company_id = $1 AND invoice_id = $2 AND status = 'draft'`, [companyId, invoiceId],
     );
-    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid) - Number(invoice.credited_amount) - Number(drafts.rows[0].amount);
+    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid) - Number(invoice.credited_amount)
+      - Number(invoice.written_off_amount || 0) - Number(drafts.rows[0].amount);
     if (toMinorUnits(refund) > toMinorUnits(total)) throw new Error("Cash refund cannot exceed the credit note total");
     if (toMinorUnits(sumMoney([total, -refund])) > toMinorUnits(outstanding)) throw new Error("The amount applied to this invoice exceeds its open receivable balance; refund the excess");
     if (refund > 0) {
@@ -324,6 +326,28 @@ async function postCreditNote({ companyId, noteId, user }) {
     let note = noteResult.rows[0];
     if (!note) throw new Error("Customer credit note draft not found");
     assertDifferentUser(note.created_by, user.id);
+    const approvalRequest = await persistApprovalRequest({
+      companyId,
+      documentType: "sales.return_authorisation",
+      documentId: noteId,
+      requestedBy: user.id,
+      amount: Number(note.total_amount),
+    }, client);
+    if (approvalRequest.status !== "approved") {
+      await client.query("COMMIT");
+      return {
+        ok: true,
+        id: noteId,
+        status: "pending_approval",
+        approval_status: approvalRequest.status,
+        approval_request_id: approvalRequest.id,
+      };
+    }
+    await assertApprovalComplete({
+      companyId,
+      documentType: "sales.return_authorisation",
+      documentId: noteId,
+    }, client);
     const legalCreditNoteNo = await nextNo(client, companyId);
     const numbered = await client.query("UPDATE erp_customer_credit_notes SET credit_note_no=$3 WHERE id=$1 AND company_id=$2 RETURNING *", [noteId, companyId, legalCreditNoteNo]);
     note = numbered.rows[0];
@@ -339,7 +363,8 @@ async function postCreditNote({ companyId, noteId, user }) {
        WHERE company_id = $1 AND invoice_id = $2 AND status = 'draft' AND id <> $3`, [companyId, note.invoice_id, noteId],
     );
     const appliedAmount = Number(note.total_amount) - Number(note.refund_amount || 0);
-    if (toMinorUnits(appliedAmount) > toMinorUnits(Number(invoice.total_amount) - Number(invoice.amount_paid) - Number(invoice.credited_amount) - Number(otherDrafts.rows[0].amount))) {
+    if (toMinorUnits(appliedAmount) > toMinorUnits(Number(invoice.total_amount) - Number(invoice.amount_paid)
+      - Number(invoice.credited_amount) - Number(invoice.written_off_amount || 0) - Number(otherDrafts.rows[0].amount))) {
       throw new Error("Invoice balance changed; credit note exceeds the receivable still open");
     }
     const lines = await client.query(
@@ -449,7 +474,7 @@ async function postCreditNote({ companyId, noteId, user }) {
       refundJournalId = refundJournal.id;
     }
     const credited = Number(invoice.credited_amount) + appliedAmount;
-    const settled = toMinorUnits(Number(invoice.amount_paid) + credited) >= toMinorUnits(invoice.total_amount);
+    const settled = toMinorUnits(Number(invoice.amount_paid) + credited + Number(invoice.written_off_amount || 0)) >= toMinorUnits(invoice.total_amount);
     const nextStatus = settled ? "credited" : invoice.status === "overdue" ? "overdue"
       : Number(invoice.amount_paid) + credited > 0 ? "partial" : invoice.status;
     await client.query(

@@ -1,0 +1,48 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("crypto");
+const engine = require("../src/services/documentEngine");
+
+test("P1 document catalogue exposes all ten required first documents", () => {
+  assert.deepEqual(
+    [...engine.SUPPORTED_DOCUMENT_TYPES].sort(),
+    [
+      "credit_note",
+      "customer_statement",
+      "delivery_note",
+      "goods_received_note",
+      "journal_voucher",
+      "official_receipt",
+      "payment_voucher",
+      "payslip",
+      "purchase_order",
+      "tax_invoice",
+    ].sort(),
+  );
+});
+
+test("P1 document engine renders a real PDF payload and QR verification payload", async () => {
+  const pdf = await engine.renderDocumentPdf({
+    company: { name: "Ayawin Test Ltd", taxRegistrationNo: "P000000000A", address: "Nairobi", contacts: "finance@example.test" },
+    documentType: "tax_invoice",
+    title: "Tax Invoice",
+    number: "INV-TEST-1",
+    issuedAt: "2026-12-11",
+    status: "FINAL",
+    parties: { name: "Example Customer", email: "customer@example.test", contact: "0712345678" },
+    lines: [{ description: "Test product", quantity: 2, unitPrice: 500, amount: 1000 }],
+    totals: { subtotal: 1000, tax: 160, total: 1160 },
+    preparedBy: "Accountant",
+    approvedBy: "Finance Manager",
+    qrUrl: "http://localhost/api/v1/platform/documents/tax_invoice/invoice-1/verify",
+  });
+  assert.ok(Buffer.isBuffer(pdf));
+  assert.equal(pdf.subarray(0, 4).toString("ascii"), "%PDF");
+  const payload = engine.buildQrPayload({
+    type: "tax_invoice",
+    id: "INV-TEST-1",
+    verificationUrl: "http://localhost/api/v1/platform/documents/tax_invoice/invoice-1/verify",
+  });
+  assert.equal(payload, "http://localhost/api/v1/platform/documents/tax_invoice/invoice-1/verify");
+  assert.match(crypto.createHash("sha256").update(pdf).digest("hex"), /^[a-f0-9]{64}$/);
+});

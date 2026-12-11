@@ -34,13 +34,18 @@ test("Phase G remaining workflows are available for claims, profile changes, sch
   });
 
   try {
+    const hrRole = await pool.query(
+      `SELECT id FROM erp_roles WHERE company_id=$1 AND name='HR Officer' LIMIT 1`,
+      [admin.company_id],
+    );
+    if (!hrRole.rowCount) return t.skip("Requires the HR Officer role template");
     await pool.query(
       `INSERT INTO erp_users (id,company_id,role_id,username,email,full_name,status,created_by)
         VALUES ($1,$2,$3,$4,$5,'Phase G Employee','active',$6),
-          ($7,$2,$3,$8,$9,'Phase G Reviewer','active',$6)
+          ($7,$2,$10,$8,$9,'Phase G Reviewer','active',$6)
         ON CONFLICT (company_id, email) DO NOTHING`,
             [selfUserId, admin.company_id, admin.role_id, selfUsername, selfEmail, admin.id,
-         reviewerId, reviewerUsername, reviewerEmail],
+         reviewerId, reviewerUsername, reviewerEmail, hrRole.rows[0].id],
     );
 
     const employee = await pool.query(
@@ -326,6 +331,9 @@ test("Phase G remaining workflows are available for claims, profile changes, sch
     }
     if (leaveRuleIds.length) await pool.query("DELETE FROM erp_payroll_leave_rules WHERE id=ANY($1::uuid[])", [leaveRuleIds]);
     if (retentionPolicyId) await pool.query("DELETE FROM erp_hr_retention_policies WHERE id=$1 AND company_id=$2", [retentionPolicyId, admin.company_id]);
+    await pool.query("DELETE FROM erp_approval_actions WHERE company_id=$1 AND (actor_id=$2 OR actor_id=$3 OR delegated_from=$2 OR delegated_from=$3 OR delegated_to=$2 OR delegated_to=$3)", [admin.company_id, selfUserId, reviewerId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, selfUserId]);
+    await pool.query("DELETE FROM erp_approval_requests WHERE company_id=$1 AND requested_by=$2", [admin.company_id, reviewerId]);
     await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [selfUserId, admin.company_id]);
     await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [reviewerId, admin.company_id]);
   }

@@ -24,6 +24,7 @@ import { cashBankAccountSchema, type CashBankAccountFormValues } from "./schemas
 import { CashBookPanel } from "./components/CashBookPanel";
 import { useValidatedUrlSearchParam } from "@/lib/urlSearchState";
 import { BankReconciliationPage } from "@/features/bank-reconciliation/page";
+import { PettyCashReplenishmentPanel } from "./components/PettyCashReplenishmentPanel";
 
 
 
@@ -170,6 +171,8 @@ function CashBankOverviewPage() {
           </CardContent>
         </Card>
       </div>
+
+      <PettyCashReplenishmentPanel />
 
       <Card>
         <CardHeader>

@@ -37,16 +37,18 @@ async function nextReceiptNo(client, companyId) {
 async function applyReceiptAllocations(client, { companyId, customerId, allocations, userId }) {
   for (const allocation of allocations) {
     const invoiceResult = await client.query(
-      `SELECT id,invoice_no,total_amount,amount_paid,credited_amount,status FROM erp_customer_invoices
+      `SELECT id,invoice_no,total_amount,amount_paid,credited_amount,written_off_amount,status FROM erp_customer_invoices
        WHERE id=$1 AND company_id=$2 AND customer_id=$3 AND is_deleted=FALSE FOR UPDATE`,
       [allocation.invoiceId, companyId, customerId],
     );
     const invoice = invoiceResult.rows[0];
     if (!invoice || !["posted","partial","overdue"].includes(invoice.status)) throw new Error("An allocation invoice is not an open invoice for this customer");
-    const outstanding = toMinorUnits(invoice.total_amount) - toMinorUnits(invoice.amount_paid || 0) - toMinorUnits(invoice.credited_amount || 0);
+    const outstanding = toMinorUnits(invoice.total_amount) - toMinorUnits(invoice.amount_paid || 0)
+      - toMinorUnits(invoice.credited_amount || 0) - toMinorUnits(invoice.written_off_amount || 0);
     if (toMinorUnits(allocation.amount) > outstanding) throw new Error(`Allocation exceeds the open balance on invoice ${invoice.invoice_no}`);
     const newPaid = sumMoney([invoice.amount_paid || 0, allocation.amount]);
-    const status = toMinorUnits(newPaid) + toMinorUnits(invoice.credited_amount || 0) >= toMinorUnits(invoice.total_amount)
+    const status = toMinorUnits(newPaid) + toMinorUnits(invoice.credited_amount || 0)
+      + toMinorUnits(invoice.written_off_amount || 0) >= toMinorUnits(invoice.total_amount)
       ? "paid" : "partial";
     await client.query("UPDATE erp_customer_invoices SET amount_paid=$3,status=$4,updated_at=NOW(),updated_by=$5 WHERE id=$1 AND company_id=$2",
       [invoice.id, companyId, newPaid, status, userId]);
@@ -313,13 +315,19 @@ async function getCustomerStatement({ companyId, customerId, fromDate = null, to
   const events = await pool.query(
     `SELECT invoice_date AS event_date,invoice_no AS reference,'invoice'::text AS event_type,
             total_amount AS debit,0::numeric AS credit
-       FROM erp_customer_invoices WHERE company_id=$1 AND customer_id=$2 AND status IN ('posted','partial','overdue','paid') AND is_deleted=FALSE
+       FROM erp_customer_invoices WHERE company_id=$1 AND customer_id=$2 AND status IN ('posted','partial','overdue','paid','written_off') AND is_deleted=FALSE
      UNION ALL
      SELECT credit_date,credit_note_no,'credit_note',0::numeric,total_amount
        FROM erp_customer_credit_notes WHERE company_id=$1 AND customer_id=$2 AND status='posted'
      UNION ALL
      SELECT receipt_date,receipt_no,'receipt',0::numeric,amount
-       FROM erp_customer_receipts WHERE company_id=$1 AND customer_id=$2 AND status='posted' AND is_deleted=FALSE`,
+       FROM erp_customer_receipts WHERE company_id=$1 AND customer_id=$2 AND status='posted' AND is_deleted=FALSE
+     UNION ALL
+     SELECT request.created_at::date,COALESCE(request.reference_no,request.id::text),'bad_debt_writeoff',0::numeric,request.amount
+       FROM erp_financial_control_requests request
+       JOIN erp_customer_invoices invoice ON invoice.id=request.invoice_id AND invoice.company_id=request.company_id
+       WHERE request.company_id=$1 AND invoice.customer_id=$2 AND request.request_type='bad_debt_writeoff'
+         AND request.status='posted'`,
     [companyId, customerId],
   );
   const dateKey = (value) => value instanceof Date ? value.toISOString().slice(0,10) : String(value).slice(0,10);

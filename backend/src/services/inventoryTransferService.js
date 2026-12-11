@@ -2,6 +2,7 @@ const pool = require("../db");
 const inventory = require("./inventoryService");
 const { logAudit } = require("./auditService");
 const etimsEvents = require("./etimsEventService");
+const { persistApprovalRequest } = require("./approvalWorkflowService");
 
 async function listTransfers(companyId, limit = 100) {
   const result = await pool.query(
@@ -254,6 +255,22 @@ async function receiveTransfer({ companyId, transferId, lines, notes, user }) {
     const status = allComplete
       ? Number(state.rows[0].variance) > 0 ? "received_with_variance" : "received"
       : anyReceived ? "partially_received" : "in_transit";
+    let approvalRequest = null;
+    if (allComplete && Number(state.rows[0].variance) > 0) {
+      const varianceValue = await client.query(
+        `SELECT COALESCE(SUM((damaged_quantity + short_quantity) * unit_cost), 0) AS amount
+         FROM erp_stock_transfer_lines
+         WHERE company_id=$1 AND transfer_id=$2 AND is_deleted=FALSE`,
+        [companyId, transfer.id],
+      );
+      approvalRequest = await persistApprovalRequest({
+        companyId,
+        documentType: "inventory.transfer_discrepancy",
+        documentId: String(transfer.id),
+        requestedBy: user.id,
+        amount: Number(varianceValue.rows[0].amount),
+      }, client);
+    }
     await client.query(
       `UPDATE erp_stock_transfers SET status = $2,
          received_at = CASE WHEN $3 THEN NOW() ELSE received_at END,
@@ -280,7 +297,14 @@ async function receiveTransfer({ companyId, transferId, lines, notes, user }) {
         lines:receivedLines.rows.map((line)=>({item_id:line.item_id,quantity:Number(line.quantity),unit_cost:Number(line.unit_cost)}))});
     }
     await client.query("COMMIT");
-    return { ok: true, id: transfer.id, transfer_no: transfer.transfer_no, status, receipt_lines: receiptSummary };
+    return {
+      ok: true,
+      id: transfer.id,
+      transfer_no: transfer.transfer_no,
+      status,
+      approval_status: approvalRequest?.status || null,
+      receipt_lines: receiptSummary,
+    };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

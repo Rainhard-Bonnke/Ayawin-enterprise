@@ -91,6 +91,22 @@ function isApproved097Noop(sql) {
   return stripComments(sql).replace(/\s+/g, "").toUpperCase() === NOOP_097.replace(/\s+/g, "").toUpperCase();
 }
 
+function validateTenantRlsMigration(sql, file) {
+  if (file !== "150_force_tenant_rls_all_tables.sql") return;
+  if (!/\bFORCE\s+ROW\s+LEVEL\s+SECURITY\b/i.test(sql)) {
+    throw new Error(`Migration ${file} must force row-level security on tenant tables`);
+  }
+  if (!/information_schema\.columns[\s\S]*column_name='company_id'/i.test(sql)) {
+    throw new Error(`Migration ${file} must discover every table with company_id`);
+  }
+  if (!/app\.company_id/i.test(sql) || !/\bWITH\s+CHECK\b/i.test(sql)) {
+    throw new Error(`Migration ${file} must enforce company_id reads and writes`);
+  }
+  for (const role of ["ayawin_app", "ayawin_worker", "ayawin_migrations"]) {
+    if (!sql.includes(role)) throw new Error(`Migration ${file} must define ${role}`);
+  }
+}
+
 async function checkMigrations(baseRef = process.env.MIGRATION_BASE_REF || "origin/main") {
   const files = (await fs.readdir(MIGRATIONS_DIR)).filter((file) => file.endsWith(".sql")).sort();
   await validateMigrationFiles(files);
@@ -133,6 +149,7 @@ async function checkMigrations(baseRef = process.env.MIGRATION_BASE_REF || "orig
       if (file !== "097_remove_demo_fixture_data.sql" || !isApproved097Noop(sql)) {
         throw new Error(`Shipped migration ${file} changed after release`);
       }
+      validateTenantRlsMigration(sql, file);
     }
     if (previousSql === null || normalizeLineEndings(previousSql) !== normalizeLineEndings(sql)) {
       if (baseExists || previousSql === null) validateMigrationSql(sql, file);

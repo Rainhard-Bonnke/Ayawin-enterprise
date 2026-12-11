@@ -67,6 +67,7 @@ export function SupplierPaymentForm({
   onClose,
   onSubmit,
 }: SupplierPaymentFormProps) {
+  const paymentMethod = form.watch("payment_method");
   if (!open) return null;
 
   return (
@@ -159,6 +160,18 @@ export function SupplierPaymentForm({
               </select>
             </div>
             <div className="space-y-2">
+              <Label htmlFor="ap-payment-method">Payment method</Label>
+              <select
+                id="ap-payment-method"
+                required
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                {...form.register("payment_method")}
+              >
+                <option value="bank">Bank transfer</option>
+                <option value="cheque">Cheque</option>
+              </select>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="ap-payment-date">Payment date</Label>
               <Input
                 id="ap-payment-date"
@@ -172,7 +185,7 @@ export function SupplierPaymentForm({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="ap-payment-reference">Bank reference</Label>
+              <Label htmlFor="ap-payment-reference">{paymentMethod === "cheque" ? "Cheque number" : "Bank reference"}</Label>
               <Input
                 id="ap-payment-reference"
                 value={paymentReference}

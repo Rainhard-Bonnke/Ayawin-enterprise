@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getTestContext, pool } = require("./helpers");
 const procurement = require("../../src/services/procurementService");
+const { getApprovalRequestForDocument, applyApprovalActionById } = require("../../src/services/approvalWorkflowService");
 
 test("RFQ workflow awards a supplier and converts to a purchase order", async () => {
   const context = await getTestContext();
@@ -84,7 +85,19 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
     quoteId: quoteThree.id,
     justification: "Lowest compliant quote",
   });
-  assert.equal(awarded.status, "awarded");
+  assert.equal(awarded.approval_status, "pending");
+  const approvalRequest = await getApprovalRequestForDocument({
+    companyId: context.companyId,
+    documentType: "procurement.rfq_award",
+    documentId: String(quoteThree.id),
+  });
+  const approval = await applyApprovalActionById(
+    approvalRequest.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer" },
+    { companyId: context.companyId },
+  );
+  assert.equal(approval.status, "approved");
 
   const po = await procurement.createPurchaseOrderFromRfq({
     companyId: context.companyId,

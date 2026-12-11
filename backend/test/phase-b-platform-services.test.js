@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const { createApprovalRequest, canApproveRequest, applyApprovalAction, persistApprovalRequest, listApprovalRequests, getApprovalRequest, applyApprovalActionById, ensureApprovalWorkflow, createDelegation, escalateOverdueApprovalRequests } = require("../src/services/approvalWorkflowService");
+const { createApprovalRequest, canApproveRequest, applyApprovalAction, persistApprovalRequest, listApprovalRequests, listApprovalWorkflows, getApprovalRequest, assertApprovalComplete, applyApprovalActionById, ensureApprovalWorkflow, createDelegation, escalateOverdueApprovalRequests } = require("../src/services/approvalWorkflowService");
 const { createDocumentAttachment, listDocumentAttachments, getDocumentAttachment } = require("../src/services/documentAttachmentService");
 const { createOrgNode, listOrgHierarchy, buildOrgTree, validateHierarchy } = require("../src/services/orgHierarchyService");
 const { createBranchDimension, listBranchDimensions, summarizeBranchBalances, consolidateBranchBalances, createBranchJournalEntry } = require("../src/services/branchDimensionService");
@@ -17,7 +17,60 @@ function approvalDatabase() {
   const workflowSteps = new Map();
   const delegations = [];
   const escalationKeys = new Set();
+  const completedDocuments = [];
   const query = async (sql, values = []) => {
+    if (sql.includes("UPDATE erp_sales_orders") && sql.includes("discount_approval_status='approved'")) {
+      completedDocuments.push({ documentType: "sales.discount", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_sales_orders") && sql.includes("credit_override_approved_by")) {
+      completedDocuments.push({ documentType: "sales.credit_override", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_rfq_quotes") && sql.includes("status='awarded'")) {
+      completedDocuments.push({ documentType: "procurement.rfq_award", documentId: values[0] });
+      return { rows: [{ rfq_id: "rfq-1", vendor_id: "vendor-1" }], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_rfq_quotes") && sql.includes("status='rejected'")) {
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_rfq_participants") || sql.includes("UPDATE erp_rfq_headers")) {
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_fiscal_periods") && sql.includes("SET status='open'")) {
+      completedDocuments.push({ documentType: "finance.period_reopen", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_purchase_orders SET status='approved'")) {
+      completedDocuments.push({ documentType: "procurement.po_approval", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_purchase_requisitions SET status='approved'")) {
+      completedDocuments.push({ documentType: "procurement.requisition", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_payroll_runs") && sql.includes("SET status='approved'")) {
+      completedDocuments.push({ documentType: "payroll.run_approval", documentId: values[0] });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_fixed_assets")) {
+      completedDocuments.push({
+        documentType: sql.includes("acquisition_approval_status")
+          ? "finance.asset_acquisition"
+          : "finance.asset_disposal",
+        documentId: values[0],
+        status: values[sql.includes("acquisition_approval_status") ? 2 : 3],
+      });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE erp_budget_forecast_lines")) {
+      completedDocuments.push({
+        documentType: "finance.budget",
+        documentId: values[0],
+        status: values[2],
+      });
+      return { rows: [], rowCount: 1 };
+    }
     if (sql.includes("SELECT id, name FROM erp_approval_workflows")) {
       const workflow = workflows.get(`${values[0]}:${values[1]}`);
       return { rows: workflow ? [workflow] : [] };
@@ -116,7 +169,7 @@ function approvalDatabase() {
     }
     return { rows: [] };
   };
-  return { query, async connect() { return { query, release() {} }; } };
+  return { query, completedDocuments, async connect() { return { query, release() {} }; } };
 }
 
 function attachmentDatabase() {
@@ -270,6 +323,264 @@ test("approval requests use the active persisted workflow definition", async () 
   assert.equal(request.workflowId, workflow.id);
   assert.equal(request.workflowName, "Configured discount workflow");
   assert.equal(request.steps[0].approver.value, "checker");
+});
+
+test("workflow administration exposes defaults for approval types before the first request", async () => {
+  const workflows = await listApprovalWorkflows("company-a", approvalDatabase());
+  const byType = new Map(workflows.map((workflow) => [workflow.documentType, workflow]));
+
+  assert.ok(byType.has("procurement.po_approval"));
+  assert.ok(byType.has("finance.journal_post"));
+  assert.ok(byType.has("payroll.run_approval"));
+  assert.ok(byType.has("sales.return_authorisation"));
+  assert.equal(byType.get("procurement.po_approval").steps[0].approverId, "Procurement Officer");
+});
+
+test("purchase orders remain unapproved until an inbox action completes their workflow", async () => {
+  const db = approvalDatabase();
+  const request = await persistApprovalRequest({
+    companyId: "company-a",
+    documentType: "procurement.po_approval",
+    documentId: "po-1",
+    requestedBy: "maker",
+    amount: 100,
+  }, db);
+
+  await assert.rejects(
+    assertApprovalComplete({
+      companyId: "company-a",
+      documentType: "procurement.po_approval",
+      documentId: "po-1",
+    }, db),
+    /approval is required/i,
+  );
+  const approved = await applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: "checker", role: "Procurement Officer" },
+    { companyId: "company-a" },
+    db,
+  );
+
+  assert.equal(approved.status, "approved");
+  assert.deepEqual(db.completedDocuments, [{
+    documentType: "procurement.po_approval",
+    documentId: "po-1",
+  }]);
+  assert.equal((await assertApprovalComplete({
+    companyId: "company-a",
+    documentType: "procurement.po_approval",
+    documentId: "po-1",
+  }, db)).status, "approved");
+});
+
+test("purchase orders and sales discounts share the inbox and require their assigned approvers", async () => {
+  const db = approvalDatabase();
+  const discount = await persistApprovalRequest({
+    companyId: "company-a",
+    documentType: "sales.discount",
+    documentId: "so-discount",
+    requestedBy: "maker",
+    amount: 1000,
+  }, db);
+  const purchaseOrder = await persistApprovalRequest({
+    companyId: "company-a",
+    documentType: "procurement.po_approval",
+    documentId: "po-inbox",
+    requestedBy: "maker",
+    amount: 1000,
+  }, db);
+  const salesManager = { id: "sales-reviewer", role: "Sales Manager" };
+  const procurementOfficer = { id: "procurement-reviewer", role: "Procurement Officer" };
+
+  assert.deepEqual(
+    (await listApprovalRequests({ companyId: "company-a", actor: salesManager, view: "my_pending" }, db))
+      .map((request) => request.documentType),
+    ["sales.discount"],
+  );
+  assert.deepEqual(
+    (await listApprovalRequests({ companyId: "company-a", actor: procurementOfficer, view: "my_pending" }, db))
+      .map((request) => request.documentType),
+    ["procurement.po_approval"],
+  );
+  assert.equal((await applyApprovalActionById(
+    discount.id,
+    "approve",
+    salesManager,
+    { companyId: "company-a" },
+    db,
+  )).status, "approved");
+  assert.equal((await applyApprovalActionById(
+    purchaseOrder.id,
+    "approve",
+    procurementOfficer,
+    { companyId: "company-a" },
+    db,
+  )).status, "approved");
+  assert.deepEqual(
+    db.completedDocuments.map((document) => document.documentType).sort(),
+    ["procurement.po_approval", "sales.discount"],
+  );
+});
+
+test("RFQ awards remain blocked until the approval request is completed", async () => {
+  const db = approvalDatabase();
+  const request = await persistApprovalRequest({
+    companyId: "company-a",
+    documentType: "procurement.rfq_award",
+    documentId: "quote-1",
+    requestedBy: "maker",
+    amount: 900,
+  }, db);
+
+  const approved = await applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: "procurement-reviewer", role: "Procurement Officer" },
+    { companyId: "company-a" },
+    db,
+  );
+
+  assert.equal(approved.status, "approved");
+  assert.deepEqual(db.completedDocuments, [{
+    documentType: "procurement.rfq_award",
+    documentId: "quote-1",
+  }]);
+});
+
+test("period reopen takes effect only after the configured approval chain", async () => {
+  const db = approvalDatabase();
+  const request = await persistApprovalRequest({
+    companyId: "company-a",
+    documentType: "finance.period_reopen",
+    documentId: "period-1",
+    requestedBy: "maker",
+    amount: 0,
+  }, db);
+
+  const financeApproval = await applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: "finance-reviewer", role: "Finance Manager" },
+    { companyId: "company-a" },
+    db,
+  );
+  assert.equal(financeApproval.status, "pending");
+  assert.deepEqual(db.completedDocuments, []);
+
+  const ownerApproval = await applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: "owner-reviewer", role: "Owner" },
+    { companyId: "company-a" },
+    db,
+  );
+  assert.equal(ownerApproval.status, "approved");
+  assert.deepEqual(db.completedDocuments, [{
+    documentType: "finance.period_reopen",
+    documentId: "period-1",
+  }]);
+});
+
+test("fixed asset acquisitions and disposals change state only through approval transitions", async () => {
+  const db = approvalDatabase();
+  const acquisition = await persistApprovalRequest({
+    companyId: "company-1",
+    documentType: "finance.asset_acquisition",
+    documentId: "asset-acquisition-1",
+    requestedBy: "requester",
+    amount: 250000,
+  }, db);
+  const disposal = await persistApprovalRequest({
+    companyId: "company-1",
+    documentType: "finance.asset_disposal",
+    documentId: "asset-disposal-1",
+    requestedBy: "requester",
+    amount: 100000,
+  }, db);
+  const returnedAcquisition = await persistApprovalRequest({
+    companyId: "company-1",
+    documentType: "finance.asset_acquisition",
+    documentId: "asset-acquisition-2",
+    requestedBy: "requester",
+    amount: 50000,
+  }, db);
+
+  await applyApprovalActionById(
+    acquisition.id,
+    "approve",
+    { id: "finance-manager", role: "Finance Manager" },
+    { companyId: "company-1" },
+    db,
+  );
+  await applyApprovalActionById(
+    disposal.id,
+    "approve",
+    { id: "finance-manager", role: "Finance Manager" },
+    { companyId: "company-1" },
+    db,
+  );
+  await applyApprovalActionById(
+    returnedAcquisition.id,
+    "return",
+    { id: "finance-manager", role: "Finance Manager" },
+    { companyId: "company-1" },
+    db,
+  );
+
+  assert.deepEqual(
+    db.completedDocuments.filter((document) => document.documentType.startsWith("finance.asset_")),
+    [
+      { documentType: "finance.asset_acquisition", documentId: "asset-acquisition-1", status: "approved" },
+      { documentType: "finance.asset_disposal", documentId: "asset-disposal-1", status: "approved" },
+      { documentType: "finance.asset_acquisition", documentId: "asset-acquisition-2", status: "rejected" },
+    ],
+  );
+});
+
+test("budget lines change from pending only after the configured approval decision", async () => {
+  const db = approvalDatabase();
+  const request = await persistApprovalRequest({
+    companyId: "company-1",
+    documentType: "finance.budget",
+    documentId: "budget-line-1",
+    requestedBy: "requester",
+    amount: 850000,
+  }, db);
+  const approved = await applyApprovalActionById(
+    request.id,
+    "approve",
+    { id: "finance-manager", role: "Finance Manager" },
+    { companyId: "company-1" },
+    db,
+  );
+  assert.equal(approved.status, "approved");
+  assert.deepEqual(db.completedDocuments.at(-1), {
+    documentType: "finance.budget",
+    documentId: "budget-line-1",
+    status: "approved",
+  });
+
+  test("cheque issues have an independent persisted approval workflow", async () => {
+    const db = approvalDatabase();
+    const request = await persistApprovalRequest({
+      companyId: "company-1",
+      documentType: "finance.cheque_issue",
+      documentId: "payment-1",
+      requestedBy: "requester",
+      amount: 12500,
+    }, db);
+    assert.equal(request.status, "pending");
+    assert.equal(request.documentType, "finance.cheque_issue");
+    const approved = await applyApprovalActionById(
+      request.id,
+      "approve",
+      { id: "finance-manager", role: "Finance Manager" },
+      { companyId: "company-1" },
+      db,
+    );
+    assert.equal(approved.status, "approved");
+  });
 });
 
 test("position-based approval resolves the acting user's stored position", async () => {

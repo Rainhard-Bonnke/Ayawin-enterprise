@@ -218,7 +218,18 @@ router.post(
 
 router.get("/supplier-payments", requirePermission("finance.ap.view"), async (req, res) => {
   const result = await pool.query(
-    `SELECT p.*, v.name AS vendor_name, j.journal_no
+    `SELECT p.*, v.name AS vendor_name, j.journal_no,
+            COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'document_type', approval_row.document_type,
+                'status', approval_row.status,
+                'actions', approval_row.actions
+              ) ORDER BY approval_row.requested_at)
+              FROM erp_approval_requests approval_row
+              WHERE approval_row.company_id=p.company_id
+                AND approval_row.document_id=p.id::text
+                AND approval_row.document_type IN ('finance.supplier_payment_batch','finance.cheque_issue')
+            ), '[]'::jsonb) AS approval_history
      FROM erp_supplier_payments p JOIN erp_vendors v ON v.id = p.vendor_id
      LEFT JOIN erp_journals j ON j.id = p.journal_id
      WHERE p.company_id = $1 AND p.is_deleted = FALSE ORDER BY p.payment_date DESC, p.created_at DESC`,
@@ -240,7 +251,7 @@ router.post("/supplier-payments", requirePermission("finance.ap.create"), async 
       notes: req.body.notes,
       allocations: req.body.allocations,
     });
-    return res.status(201).json(payment);
+    return res.status(payment.approval_status === "pending" ? 202 : 201).json(payment);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -257,6 +268,25 @@ router.post(
         paymentId: req.params.id,
       });
       return res.json(result);
+    } catch (error) {
+      return res.status(error.statusCode || 400).json({ error: error.message });
+    }
+  },
+);
+
+router.post(
+  "/rfqs/:rfqId/quotes/:quoteId/award",
+  requirePermission("procurement.approve"),
+  async (req, res) => {
+    try {
+      const request = await procurement.awardRfq({
+        companyId: req.user.company_id,
+        userId: req.user.id,
+        rfqId: req.params.rfqId,
+        quoteId: req.params.quoteId,
+        justification: req.body?.justification,
+      });
+      return res.status(202).json(request);
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }
@@ -344,7 +374,7 @@ router.post(
       return res.json(requisition);
     } catch (error) {
       return res
-        .status(400)
+        .status(error.statusCode || 400)
         .json({ error: error.message || "Unable to approve purchase requisition" });
     }
   },
@@ -401,7 +431,7 @@ router.post("/purchase-orders", requirePermission("procurement.create"), async (
     });
     return res.status(201).json(po);
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err.statusCode || 400).json({ error: err.message });
   }
 });
 
@@ -417,7 +447,7 @@ router.post(
       });
       return res.json(po);
     } catch (err) {
-      return res.status(400).json({ error: err.message });
+      return res.status(err.statusCode || 400).json({ error: err.message });
     }
   },
 );

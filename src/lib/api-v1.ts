@@ -1579,6 +1579,14 @@ export const v1Api = {
         totals: Record<string, number>;
         rows: Record<string, unknown>[];
       }>("/sales/receivables/aging", { signal }, token),
+    badDebtWriteoffs: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/sales/receivables/writeoffs", { signal }, token),
+    createBadDebtWriteoff: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/sales/receivables/writeoffs",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
     collectionActivities: (token: string, status = "open", signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>(
         `/sales/receivables/collection-activities?status=${encodeURIComponent(status)}`,
@@ -2463,6 +2471,14 @@ export const v1Api = {
       if (filters.account_id) params.set("account_id", filters.account_id);
       return apiV1Fetch<CashBookResponse>(`/finance/cash-book?${params}`, { signal }, token);
     },
+    pettyCashReplenishments: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/finance/petty-cash-replenishments", { signal }, token),
+    createPettyCashReplenishment: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/finance/petty-cash-replenishments",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
     budgetForecast: (
       token: string,
       filters: { period_start?: string; period_end?: string; limit?: number } = {},
@@ -2471,7 +2487,7 @@ export const v1Api = {
       const params = new URLSearchParams({
         period_start: filters.period_start || "2026-01-01",
         period_end: filters.period_end || "2026-12-31",
-        limit: String(filters.limit ?? 4),
+        limit: String(filters.limit ?? 24),
       });
       return apiV1Fetch<BudgetForecastResponse>(
         `/finance/budget-forecast?${params}`,
@@ -2479,6 +2495,12 @@ export const v1Api = {
         token,
       );
     },
+    submitBudgetLine: (token: string, id: string) =>
+      apiV1Fetch<{ line: BudgetForecastLine; approval_request: Record<string, unknown> }>(
+        `/finance/budget-forecast/${encodeURIComponent(id)}/submit`,
+        { method: "POST" },
+        token,
+      ),
     bankReconciliations: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<BankReconciliationRecord[]>("/finance/bank-reconciliations", { signal }, token),
     createBankReconciliation: (
@@ -2701,6 +2723,18 @@ export const v1Api = {
       ),
     reminders: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/platform/reminders", { signal }, token),
+    notifications: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<{ notifications: Record<string, unknown>[]; unread_count: number }>(
+        "/platform/notifications",
+        { signal },
+        token,
+      ),
+    markNotificationRead: (token: string, id: string) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/platform/notifications/${encodeURIComponent(id)}/read`,
+        { method: "POST" },
+        token,
+      ),
     documentRecords: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/platform/documents", { signal }, token),
     documentPdfUrl: (documentType: string, documentId: string) =>
@@ -2862,12 +2896,15 @@ export type BankAccountRecord = {
 };
 
 export type BudgetForecastLine = {
+  id: string;
   department: string;
   budget: number;
   actual: number;
   forecast: number;
   variance: number;
   status: "Ahead" | "On track" | "Watch";
+  approval_status: string;
+  approval_history: Array<{ status: string; actions: unknown }>;
 };
 
 export type BudgetForecastResponse = {
@@ -3230,6 +3267,15 @@ export type FixedAsset = {
   serial_number: string;
   status: "active" | "disposed";
   notes: string;
+  acquisition_approval_status: "pending" | "approved" | "rejected";
+  disposal_approval_status: "none" | "pending" | "approved" | "rejected";
+  pending_disposal: Record<string, unknown> | null;
+  disposal_details: Record<string, unknown> | null;
+  approval_history: Array<{
+    document_type: string;
+    status: string;
+    actions: unknown;
+  }>;
 };
 
 export type FixedAssetDepreciationRow = FixedAsset & {
@@ -3261,6 +3307,8 @@ export type FixedAssetDisposalResult = {
     monthly_depreciation: number;
   };
   note: string;
+  status: "pending_approval";
+  approval_request: Record<string, unknown>;
 };
 
 export async function fetchFixedAssets(token: string, signal?: AbortSignal) {
@@ -3322,14 +3370,13 @@ export async function createFixedAssetDepreciationRun(
   );
 }
 
-export async function createFixedAsset(token: string, data: Omit<FixedAsset, "id" | "status">) {
-  return apiV1Fetch<FixedAsset>("/assets", { method: "POST", body: JSON.stringify(data) }, token);
-}
-
-export async function setFixedAssetStatus(token: string, id: string, status: FixedAsset["status"]) {
-  return apiV1Fetch<FixedAsset>(
-    `/assets/${id}`,
-    { method: "PATCH", body: JSON.stringify({ status }) },
+export async function createFixedAsset(
+  token: string,
+  data: Pick<FixedAsset, "asset_code" | "name" | "category" | "acquisition_date" | "acquisition_cost" | "residual_value" | "useful_life_months" | "location" | "serial_number" | "notes">,
+) {
+  return apiV1Fetch<{ asset: FixedAsset; approval_request: Record<string, unknown> }>(
+    "/assets",
+    { method: "POST", body: JSON.stringify(data) },
     token,
   );
 }

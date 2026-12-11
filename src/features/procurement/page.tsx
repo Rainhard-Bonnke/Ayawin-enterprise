@@ -48,7 +48,7 @@ export function Procurement() {
       const rows = await v1Api.procurement.purchaseOrders(token!, signal);
       const statusMap: Record<string, BackendPurchaseOrder["status"]> = {
         draft: "Draft",
-        submitted: "Sent",
+        submitted: "Pending Approval",
         approved: "Approved",
         sent: "Sent",
         partial: "Approved",
@@ -121,10 +121,6 @@ export function Procurement() {
     },
     { enabled: Boolean(token) && tab === "receipts" },
   );
-  const approveOrderAction = useAction({
-    mutationFn: (id: string) => v1Api.procurement.approvePurchaseOrder(token!, id),
-    invalidate: [queryKeys.procurement.orders()],
-  });
   const receiveOrderAction = useAction({
     mutationFn: (input: {
       purchaseOrderId: string;
@@ -225,29 +221,6 @@ export function Procurement() {
 
   const totalPages = Math.max(1, Math.ceil(orderRows.length / pageSize));
   const pagedOrders = orderRows.slice((page - 1) * pageSize, page * pageSize);
-
-  const setOrderStatus = async (
-    row: BackendPurchaseOrder,
-    nextStatus: BackendPurchaseOrder["status"],
-  ) => {
-    if (!token) return;
-    const internalId = row.internal_id;
-    if (!internalId) {
-      toast.error("This purchase order is not connected to the database");
-      return;
-    }
-
-    try {
-      if (nextStatus !== "Approved")
-        throw new Error("This action is not supported by the live purchase-order workflow.");
-      await approveOrderAction.mutateAsync(String(internalId));
-      toast.success(`Status set to ${nextStatus}`);
-      setPage(1);
-      await loadOrders();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Unable to update status");
-    }
-  };
 
   const receiveOrder = async (row: BackendPurchaseOrder) => {
     if (!token) return;
@@ -511,7 +484,6 @@ export function Procurement() {
             totalItems={orderRows.length}
             pageSize={pageSize}
             onPageChange={setPage}
-            onApprove={(order) => void setOrderStatus(order, "Approved")}
             onReceive={(order) => void receiveOrder(order)}
             query={q}
             onQueryChange={(value) => {

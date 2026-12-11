@@ -124,7 +124,14 @@ async function resolveCustomerPrice(client, { companyId, customerId, itemId, qua
       && !(chosenPrice === 0 && isFreeIssue && String(freeIssueReasonCode || "").trim())) {
     throw new Error("Price override permission is required for a price different from the effective list price or below the item floor");
   }
-  return { unitPrice: chosenPrice, listPrice, priceListId: priceList.rows[0].id, overridden, freeIssueReasonCode: chosenPrice === 0 ? String(freeIssueReasonCode).trim() : null };
+  return {
+    unitPrice: chosenPrice,
+    listPrice,
+    floorPrice: floor,
+    priceListId: priceList.rows[0].id,
+    overridden,
+    freeIssueReasonCode: chosenPrice === 0 ? String(freeIssueReasonCode).trim() : null,
+  };
 }
 
 async function previewSaleTax(companyId, lines, taxDate) {
@@ -206,7 +213,7 @@ async function checkCreditLimit(companyId, customerId, orderTotal, { client = po
   const overdueDaysRaw = Number(setting.rows[0]?.setting_value ?? 30);
   const overdueDays = Number.isFinite(overdueDaysRaw) && overdueDaysRaw >= 0 ? Math.floor(overdueDaysRaw) : 30;
   const invoiceRows = await client.query(
-    `SELECT COALESCE(SUM(GREATEST(total_amount - amount_paid - credited_amount, 0)), 0) AS outstanding
+    `SELECT COALESCE(SUM(GREATEST(total_amount - amount_paid - credited_amount - written_off_amount, 0)), 0) AS outstanding
      FROM erp_customer_invoices
      WHERE company_id = $1 AND customer_id = $2 AND status IN ('posted','partial','overdue') AND is_deleted=FALSE`,
     [companyId, customerId],
@@ -231,7 +238,7 @@ async function checkCreditLimit(companyId, customerId, orderTotal, { client = po
        FROM erp_customer_invoices
        WHERE company_id=$1 AND customer_id=$2 AND status IN ('posted','partial','overdue')
          AND due_date < CURRENT_DATE - ($3::int * INTERVAL '1 day')
-         AND total_amount-amount_paid-credited_amount > 0 AND is_deleted=FALSE`,
+         AND total_amount-amount_paid-credited_amount-written_off_amount > 0 AND is_deleted=FALSE`,
     [companyId, customerId, overdueDays],
   );
   const invoiceOpen = Number(invoiceRows.rows[0].outstanding || 0);
@@ -316,7 +323,7 @@ async function createSalesOrder({
       discountAmount = sumMoney([discountAmount, lineDiscount]);
       taxAmount = sumMoney([taxAmount, taxValue]);
       preparedLines.push({ ...line, quantity, unit_price: price.unitPrice, listUnitPrice: price.listPrice,
-        priceListId: price.priceListId, priceOverridden: price.overridden, freeIssueReasonCode: price.freeIssueReasonCode,
+        priceFloor: price.floorPrice, priceListId: price.priceListId, priceOverridden: price.overridden, freeIssueReasonCode: price.freeIssueReasonCode,
         discount_percent: discountPercent, discountAmount: lineDiscount, netAmount: net,
         requiresDiscountApproval: discountPercent > maxDiscountPercent, tax, taxValue });
     }
@@ -358,6 +365,25 @@ async function createSalesOrder({
         amount: discountAmount,
       }, client);
     }
+    const priceOverrideLines = preparedLines.filter((line) => line.priceOverridden);
+    if (priceOverrideLines.length) {
+      const approvalAmount = sumMoney(priceOverrideLines.map((line) => {
+        const referencePrice = line.priceFloor !== null && Number(line.unit_price) < Number(line.priceFloor)
+          ? Number(line.priceFloor)
+          : line.listUnitPrice;
+        const priceDifference = referencePrice === null || referencePrice === undefined
+          ? Number(line.unit_price)
+          : Math.abs(Number(line.unit_price) - Number(referencePrice));
+        return lineMoney(line.quantity, priceDifference);
+      }));
+      await persistApprovalRequest({
+        companyId,
+        documentType: "sales.price_override",
+        documentId: String(so.id),
+        requestedBy: userId,
+        amount: approvalAmount,
+      }, client);
+    }
 
     let lineNo = 1;
     for (const line of preparedLines) {
@@ -388,10 +414,11 @@ async function createSalesOrder({
   }
 }
 
-async function confirmSalesOrder({ companyId, userId, orderId }) {
-  const client = await pool.connect();
+async function confirmSalesOrder({ companyId, userId, orderId, client: transactionClient = null }) {
+  const ownsClient = !transactionClient;
+  const client = transactionClient || await pool.connect();
   try {
-    await client.query("BEGIN");
+    if (ownsClient) await client.query("BEGIN");
     const soResult = await client.query(
       `SELECT * FROM erp_sales_orders WHERE id = $1 AND company_id = $2 AND status = 'draft' FOR UPDATE`,
       [orderId, companyId],
@@ -399,8 +426,21 @@ async function confirmSalesOrder({ companyId, userId, orderId }) {
     const so = soResult.rows[0];
     if (!so) throw new Error("Sales order not found or not draft");
     if (so.discount_approval_status === "pending") {
-      await client.query("ROLLBACK");
+      if (ownsClient) await client.query("ROLLBACK");
       return { ok: false, reason: "discount_approval_required", message: "A second user must approve this discount before confirmation" };
+    }
+    const priceOverrideRequest = await getApprovalRequestForDocument({
+      companyId,
+      documentType: "sales.price_override",
+      documentId: String(orderId),
+    }, client);
+    if (priceOverrideRequest && priceOverrideRequest.status !== "approved") {
+      if (ownsClient) await client.query("ROLLBACK");
+      return {
+        ok: false,
+        reason: "price_override_approval_required",
+        message: "A second user must approve the price override before confirmation",
+      };
     }
 
     const lines = await client.query(
@@ -429,7 +469,7 @@ async function confirmSalesOrder({ companyId, userId, orderId }) {
       if (available < requestedQuantity) shortages.push({ item_id: itemId, requested: requestedQuantity, available });
     }
     if (shortages.length) {
-      await client.query("ROLLBACK");
+      if (ownsClient) await client.query("ROLLBACK");
       return { ok: false, reason: "atp_failed", shortages };
     }
 
@@ -439,7 +479,7 @@ async function confirmSalesOrder({ companyId, userId, orderId }) {
       && String(so.credit_override_approved_by) !== String(so.created_by)
       && so.credit_override_expires_at && new Date(so.credit_override_expires_at) > new Date();
     if (credit.credit_hold || (!creditOverrideValid && (credit.overdue_blocked || credit.exceeded))) {
-      await client.query("ROLLBACK");
+      if (ownsClient) await client.query("ROLLBACK");
       const reason = credit.credit_hold ? "customer_credit_hold" : credit.overdue_blocked ? "overdue_credit_block" : "credit_limit_exceeded";
       return { ok: false, reason, ...credit };
     }
@@ -460,12 +500,14 @@ async function confirmSalesOrder({ companyId, userId, orderId }) {
        WHERE id = $1 AND company_id = $2`,
       [orderId, companyId, userId],
     );
-    await client.query("COMMIT");
+    if (ownsClient) await client.query("COMMIT");
     return { ok: true, order_id: orderId, reserved_lines: lines.rowCount };
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (ownsClient) await client.query("ROLLBACK");
     throw error;
-  } finally { client.release(); }
+  } finally {
+    if (ownsClient) client.release();
+  }
 }
 
 async function approveSalesOrderWithWorkflow({ companyId, userId, orderId, reason, documentType }) {
@@ -1967,7 +2009,8 @@ async function legacyRecordCustomerPayment({
         };
       }
     }
-    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid || 0) - Number(invoice.credited_amount || 0);
+    const outstanding = Number(invoice.total_amount) - Number(invoice.amount_paid || 0)
+      - Number(invoice.credited_amount || 0) - Number(invoice.written_off_amount || 0);
     if (outstanding <= 0) throw new Error("Invoice has no outstanding balance");
     if (paymentAmount - outstanding > 0.0001) throw new Error("Payment amount exceeds outstanding balance");
 
@@ -2012,7 +2055,7 @@ async function legacyRecordCustomerPayment({
     }
 
     const newPaid = Number(invoice.amount_paid || 0) + paymentAmount;
-    const status = newPaid + Number(invoice.credited_amount || 0) >= Number(invoice.total_amount) - 0.0001
+    const status = newPaid + Number(invoice.credited_amount || 0) + Number(invoice.written_off_amount || 0) >= Number(invoice.total_amount) - 0.0001
       ? (Number(invoice.credited_amount || 0) > 0 ? "credited" : "paid") : "partial";
     await client.query(
       `UPDATE erp_customer_invoices SET amount_paid = $3, status = $4, updated_at = NOW(), updated_by = $5
