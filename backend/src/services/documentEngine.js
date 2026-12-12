@@ -28,6 +28,9 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "x_report",
   "z_report",
   "till_count_sheet",
+  "return_authorisation",
+  "goods_return_note",
+  "refund_voucher",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -557,6 +560,63 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     title = documentType === "x_report" ? "X Report" : documentType === "z_report" ? "Z Report" : "Till Count Sheet";
     number = header.report_no;
     issuedAt = String(header.created_at || new Date()).slice(0, 10);
+  } else if (documentType === "return_authorisation" || documentType === "goods_return_note" || documentType === "refund_voucher") {
+    if (documentType === "refund_voucher") {
+      const refund = await db.query(
+        `SELECT r.*, ret.return_no,c.name AS party_name
+         FROM erp_sales_refunds r
+         JOIN erp_sales_return_authorisations ret ON ret.id=r.return_id AND ret.company_id=r.company_id
+         LEFT JOIN erp_customers c ON c.id=ret.customer_id AND c.company_id=ret.company_id
+         WHERE r.id=$1 AND r.company_id=$2`,
+        [documentId, companyId],
+      );
+      header = refund.rows[0];
+      if (!header) throw new Error("Refund voucher was not found");
+      lines = [{ description: `Refund ${header.method}`, quantity: 1, unitPrice: Number(header.amount), amount: Number(header.amount) }];
+      parties = { name: header.party_name || "Customer" };
+      totals = { subtotal: Number(header.amount), tax: 0, total: Number(header.amount) };
+      title = "Refund Voucher"; number = `RF-${String(header.id).slice(0,8).toUpperCase()}`; issuedAt = header.created_at;
+    } else if (documentType === "goods_return_note") {
+      const goods = await db.query(
+        `SELECT g.*, ret.return_no,c.name AS party_name
+         FROM erp_sales_goods_return_notes g
+         JOIN erp_sales_return_authorisations ret ON ret.id=g.return_id AND ret.company_id=g.company_id
+         LEFT JOIN erp_customers c ON c.id=ret.customer_id AND c.company_id=ret.company_id
+         WHERE g.id=$1 AND g.company_id=$2`,
+        [documentId, companyId],
+      );
+      header = goods.rows[0];
+      if (!header) throw new Error("Goods return note was not found");
+      lines = [{ description: `Goods received for ${header.return_no}`, quantity: 1, unitPrice: 0, amount: 0 }];
+      parties = { name: header.party_name || "Customer" };
+      totals = { subtotal: 0, tax: 0, total: 0 };
+      title = "Goods Return Note"; number = header.return_note_no; issuedAt = header.received_at;
+    } else {
+      const ret = await db.query(
+        `SELECT r.*, c.name AS party_name
+         FROM erp_sales_return_authorisations r
+         LEFT JOIN erp_customers c ON c.id=r.customer_id AND c.company_id=r.company_id
+         WHERE r.id=$1 AND r.company_id=$2`,
+        [documentId, companyId],
+      );
+      header = ret.rows[0];
+      if (!header) throw new Error("Return authorisation was not found");
+      const retLines = await db.query(
+        `SELECT l.quantity,i.item_code,i.name AS item_name
+         FROM erp_sales_return_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+         WHERE l.return_id=$1 AND l.company_id=$2`,
+        [documentId, companyId],
+      );
+      lines = retLines.rows.map((line) => ({
+        description: `${line.item_code || ""} ${line.item_name}`.trim(),
+        quantity: Number(line.quantity),
+        unitPrice: 0,
+        amount: 0,
+      }));
+      parties = { name: header.party_name || "Customer" };
+      totals = { subtotal: 0, tax: 0, total: 0 };
+      title = "Return Authorisation"; number = header.return_no; issuedAt = header.created_at;
+    }
   } else if (documentType === "sales_order_confirmation" || documentType === "proforma_invoice") {
     const order = await db.query(
       `SELECT so.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone

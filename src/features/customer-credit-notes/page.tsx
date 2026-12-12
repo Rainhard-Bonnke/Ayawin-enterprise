@@ -3,7 +3,15 @@ import { useMemo, useState } from "react";
 import { Check, FilePlus2, LoaderCircle, RefreshCw, Undo2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -49,6 +57,12 @@ export function CustomerCreditNotesPage() {
   const invoices = setupQuery.data?.invoices ?? [];
   const notes = setupQuery.data?.notes ?? [];
   const refundAccounts = setupQuery.data?.refundAccounts ?? [];
+  const returnsQuery = useList(
+    ["sales", "return-authorisations"],
+    async ({ signal }) => v1Api.sales.salesReturns(token!, signal),
+    { enabled: Boolean(token) },
+  );
+  const salesReturns = Array.isArray(returnsQuery.data) ? returnsQuery.data : [];
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [creditDate, setCreditDate] = useState(dateToday());
@@ -222,6 +236,28 @@ export function CustomerCreditNotesPage() {
           </Button>
         </p>
       )}
+      <Card>
+        <CardHeader><CardTitle>Return authorisations</CardTitle></CardHeader>
+        <CardContent>
+          {salesReturns.length ? (
+            <Table>
+              <TableHeader><TableRow>
+                <TableHead>Return</TableHead><TableHead>Customer</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {salesReturns.map((row) => (
+                  <TableRow key={String(row.id)}>
+                    <TableCell className="font-mono text-xs">{String(row.return_no)}</TableCell>
+                    <TableCell>{String(row.customer_name || "Customer")}</TableCell>
+                    <TableCell>{String(row.reason)}</TableCell>
+                    <TableCell><Badge variant="outline">{String(row.status)}</Badge></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : <p className="text-sm text-muted-foreground">No return authorisations recorded.</p>}
+        </CardContent>
+      </Card>
       <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-muted-foreground">
         Credit notes reverse the original invoice values and VAT snapshots. This ERP records and
         posts the internal credit note; certified KRA eTIMS submission is not connected.

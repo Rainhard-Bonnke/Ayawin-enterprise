@@ -164,6 +164,15 @@ const DEFAULT_WORKFLOWS = Object.freeze({
       { order: 1, approver: { type: "role", value: "Sales Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
     ],
   },
+  "sales.refund": {
+    name: "Sales refund dual approval",
+    documentType: "sales.refund",
+    allowedActions: ["approve", "reject", "return", "delegate"],
+    steps: [
+      { order: 1, approver: { type: "role", value: "Finance Manager" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+      { order: 2, approver: { type: "role", value: "Owner" }, minAmount: 0, maxAmount: null, mode: "sequential" },
+    ],
+  },
   "sales.bad_debt_writeoff": {
     name: "Bad-debt write-off approval",
     documentType: "sales.bad_debt_writeoff",
@@ -729,6 +738,18 @@ async function applyApprovedDocumentTransition(client, request, actorId) {
                  WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
       rejected: `UPDATE erp_purchase_requisitions SET status='rejected', updated_by=$3, updated_at=NOW()
                  WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted')`,
+    },
+    "sales.return_authorisation": {
+      approved: `UPDATE erp_sales_return_authorisations SET status='approved',approved_by=$3,updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','pending')`,
+      rejected: `UPDATE erp_sales_return_authorisations SET status='rejected',updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status IN ('draft','pending')`,
+    },
+    "sales.refund": {
+      approved: `UPDATE erp_sales_refunds SET status='approved',approved_by=$3,approved_at=NOW(),updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='pending_approval'`,
+      rejected: `UPDATE erp_sales_refunds SET status='cancelled',updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='pending_approval'`,
     },
     "inventory.stock_adjustment": {
       approved: `UPDATE erp_stock_adjustments SET status='approved', reviewed_by=$3, updated_at=NOW()

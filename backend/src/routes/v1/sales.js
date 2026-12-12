@@ -19,6 +19,8 @@ const {
 const { logAudit } = require("../../services/auditService");
 const gl = require("../../services/glPostingService");
 const { ACCOUNT_CODES } = require("../../services/accountCodes");
+const inventory = require("../../services/inventoryService");
+const { persistApprovalRequest, getApprovalRequestForDocument, applyApprovalActionById } = require("../../services/approvalWorkflowService");
 
 const router = express.Router();
 const AYAWIN_PDF_LOGO = path.resolve(__dirname, "../../../../public/ayawin-wordmark.png");
@@ -869,6 +871,158 @@ router.post("/invoices/:id/void", requirePermission("sales.invoice.post"), async
     return res.json(await sales.voidCustomerInvoice({ companyId: req.user.company_id, userId: req.user.id,
       invoiceId: req.params.id, reason: req.body?.reason }));
   } catch (error) { return res.status(400).json({ error: error.message }); }
+});
+
+router.get("/returns", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT r.*, c.name AS customer_name
+     FROM erp_sales_return_authorisations r
+     LEFT JOIN erp_customers c ON c.id=r.customer_id AND c.company_id=r.company_id
+     WHERE r.company_id=$1
+     ORDER BY r.created_at DESC LIMIT 500`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/returns", requirePermission("sales.create"), async (req, res) => {
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) return res.status(400).json({ error: "Return reason is required" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM erp_sales_return_authorisations WHERE company_id=$1", [req.user.company_id]);
+    const returnNo = `RA-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4,"0")}`;
+    const result = await client.query(
+      `INSERT INTO erp_sales_return_authorisations
+       (company_id,return_no,source_invoice_id,customer_id,reason,status,window_valid_until,metadata,created_by)
+       VALUES ($1,$2,$3,$4,$5,'pending',$6,$7::jsonb,$8) RETURNING *`,
+      [req.user.company_id, returnNo, req.body?.source_invoice_id || null,
+        req.body?.customer_id || null, reason, req.body?.window_valid_until || null,
+        JSON.stringify(req.body?.metadata || {}), req.user.id],
+    );
+    const returnRow = result.rows[0];
+    for (const line of Array.isArray(req.body?.lines) ? req.body.lines : []) {
+      if (!line?.item_id || Number(line.quantity) <= 0) throw new Error("Every return line requires an item and positive quantity");
+      await client.query(
+        `INSERT INTO erp_sales_return_lines
+         (company_id,return_id,item_id,quantity,disposition)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [req.user.company_id, returnRow.id, line.item_id, Number(line.quantity),
+          line.disposition || null],
+      );
+    }
+    await persistApprovalRequest({
+      companyId: req.user.company_id,
+      documentType: "sales.return_authorisation",
+      documentId: String(returnRow.id),
+      requestedBy: req.user.id,
+      amount: Number(req.body?.amount || 0),
+    }, client);
+    await client.query("COMMIT");
+    return res.status(201).json(returnRow);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/returns/:id/receive", requirePermission("sales.create"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const returnRow = await client.query(
+      "SELECT * FROM erp_sales_return_authorisations WHERE id=$1 AND company_id=$2 AND status='approved' FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!returnRow.rowCount) throw new Error("Approved sales return not found");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM erp_sales_goods_return_notes WHERE company_id=$1", [req.user.company_id]);
+    const noteNo = `GRN-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4,"0")}`;
+    const note = await client.query(
+      `INSERT INTO erp_sales_goods_return_notes
+       (company_id,return_id,return_note_no,received_at,received_by,status,notes)
+       VALUES ($1,$2,$3,NOW(),$4,'received',$5) RETURNING *`,
+      [req.user.company_id, req.params.id, noteNo, req.user.id, req.body?.notes || null],
+    );
+    await client.query("UPDATE erp_sales_return_authorisations SET status='received',updated_at=NOW(),updated_by=$3 WHERE id=$1 AND company_id=$2",
+      [req.params.id, req.user.company_id, req.user.id]);
+    await client.query("COMMIT");
+    return res.status(201).json(note.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/returns/:id/inspect", requirePermission("sales.create"), async (req, res) => {
+  const dispositions = Array.isArray(req.body?.lines) ? req.body.lines : [];
+  if (!dispositions.length) return res.status(400).json({ error: "Inspection lines are required" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const line of dispositions) {
+      if (!["restock","quarantine","scrap","return_to_supplier"].includes(String(line.disposition))) {
+        throw new Error("Unsupported return disposition");
+      }
+      if (!line.line_id || Number(line.quantity) < 0) throw new Error("Valid return line and received quantity are required");
+      await client.query(
+        `UPDATE erp_sales_return_lines
+         SET disposition=$3,received_quantity=$4,inspected_quantity=$4,disposition_notes=$5
+         WHERE id=$1 AND company_id=$2`,
+        [line.line_id, req.user.company_id, line.disposition, Number(line.quantity), line.notes || null],
+      );
+      if (line.disposition === "restock") {
+        await inventory.recordReceipt(client, {
+          companyId: req.user.company_id,
+          userId: req.user.id,
+          warehouseId: line.warehouse_id,
+          itemId: line.item_id,
+          quantity: Number(line.quantity),
+          unitCost: Number(line.unit_cost || 0),
+          sourceType: "customer_return",
+          sourceId: req.params.id,
+        });
+      }
+    }
+    await client.query("UPDATE erp_sales_return_authorisations SET status='inspected',updated_at=NOW(),updated_by=$3 WHERE id=$1 AND company_id=$2",
+      [req.params.id, req.user.company_id, req.user.id]);
+    await client.query("COMMIT");
+    return res.json({ ok: true, return_id: req.params.id, disposition_count: dispositions.length });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/returns/:id/refund", requirePermission("sales.create"), async (req, res) => {
+  const method = String(req.body?.method || "");
+  const amount = Number(req.body?.amount || 0);
+  if (!["cash","mpesa_b2c","offset"].includes(method) || amount <= 0) {
+    return res.status(400).json({ error: "Valid refund method and positive amount are required" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query(
+      `INSERT INTO erp_sales_refunds
+       (company_id,return_id,method,amount,status,approval_count,metadata,reference_no)
+       VALUES ($1,$2,$3,$4,'pending_approval',0,$5::jsonb,$6) RETURNING *`,
+      [req.user.company_id, req.params.id, method, amount,
+        JSON.stringify(req.body?.metadata || {}), req.body?.reference_no || null],
+    );
+    await persistApprovalRequest({
+      companyId: req.user.company_id,
+      documentType: "sales.refund",
+      documentId: String(inserted.rows[0].id),
+      requestedBy: req.user.id,
+      amount,
+    }, client);
+    await client.query("COMMIT");
+    return res.status(202).json(inserted.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
 });
 
 router.post("/customer-credit-notes/:id/void", requirePermission("sales.credit_note.approve"), async (req, res) => {

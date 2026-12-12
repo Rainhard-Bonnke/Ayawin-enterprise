@@ -1449,6 +1449,28 @@ export const v1Api = {
       ),
   },
   sales: {
+    salesReturns: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /sales/returns".trim(), { signal }, token),
+    createSalesReturn: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/returns", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    receiveSalesReturn: (token: string, id: string, body: Record<string, unknown> = {}) =>
+      apiV1Fetch<Record<string, unknown>>(`/sales/returns/${encodeURIComponent(id)}/receive`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    inspectSalesReturn: (token: string, id: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(`/sales/returns/${encodeURIComponent(id)}/inspect`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    createSalesRefund: (token: string, id: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(`/sales/returns/${encodeURIComponent(id)}/refund`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
     posTenders: (token: string, body: Record<string, unknown>, idempotencyKey: string) =>
       apiV1Fetch<Record<string, unknown>>("/sales/pos/tenders", {
         method: "POST",
