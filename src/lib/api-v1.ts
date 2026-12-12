@@ -2777,6 +2777,21 @@ export const v1Api = {
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),
+    approve: (token: string, id: string) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/sales/promotions/${encodeURIComponent(id)}/approve`,
+        { method: "POST" },
+        token,
+      ),
+  },
+  priceLists: {
+    list: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /sales/price-lists".trim(), { signal }, token),
+    create: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/price-lists", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
   },
   receivablePromises: {
     list: (token: string, signal?: AbortSignal) =>

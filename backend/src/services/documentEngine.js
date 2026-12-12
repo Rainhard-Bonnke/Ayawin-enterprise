@@ -34,6 +34,8 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "overdue_reminder",
   "demand_letter",
   "ageing_report",
+  "price_list",
+  "promotion_sheet",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -660,6 +662,39 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     totals = { subtotal: ageing.rows.reduce((sum,row)=>sum+Number(row.outstanding),0), tax: 0,
       total: ageing.rows.reduce((sum,row)=>sum+Number(row.outstanding),0) };
     title = "Ageing Report"; number = `AGE-${String(header.id).slice(0,8).toUpperCase()}`; issuedAt = new Date().toISOString().slice(0,10);
+  } else if (documentType === "price_list") {
+    const priceList = await db.query(
+      "SELECT * FROM erp_price_lists WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+      [documentId, companyId],
+    );
+    header = priceList.rows[0];
+    if (!header) throw new Error("Price list was not found");
+    const items = await db.query(
+      `SELECT pli.min_qty,pli.unit_price,i.item_code,i.name AS item_name
+       FROM erp_price_list_items pli JOIN erp_items i ON i.id=pli.item_id AND i.company_id=pli.company_id
+       WHERE pli.price_list_id=$1 AND pli.company_id=$2 AND pli.is_deleted=FALSE ORDER BY i.item_code`,
+      [documentId, companyId],
+    );
+    lines = items.rows.map((row)=>({
+      description:`${row.item_code} ${row.item_name} (min qty ${row.min_qty})`,
+      quantity:Number(row.min_qty),
+      unitPrice:Number(row.unit_price),
+      amount:Number(row.unit_price)*Number(row.min_qty),
+    }));
+    parties={name:header.name};
+    totals={subtotal:lines.reduce((sum,line)=>sum+line.amount,0),tax:0,total:lines.reduce((sum,line)=>sum+line.amount,0)};
+    title="Price List"; number=header.code; issuedAt=header.effective_from;
+  } else if (documentType === "promotion_sheet") {
+    const promotion = await db.query(
+      "SELECT * FROM erp_sales_promotions WHERE id=$1 AND company_id=$2",
+      [documentId, companyId],
+    );
+    header = promotion.rows[0];
+    if (!header) throw new Error("Promotion was not found");
+    lines=[{description:`${header.type} promotion ${header.name}`,quantity:1,unitPrice:Number(header.value),amount:Number(header.value)}];
+    parties={name:header.customer_group||"All customer groups"};
+    totals={subtotal:Number(header.value),tax:0,total:Number(header.value)};
+    title="Promotion Sheet"; number=header.code; issuedAt=header.effective_from;
   } else if (documentType === "sales_order_confirmation" || documentType === "proforma_invoice") {
     const order = await db.query(
       `SELECT so.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone

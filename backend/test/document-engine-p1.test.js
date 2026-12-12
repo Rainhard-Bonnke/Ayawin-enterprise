@@ -33,6 +33,8 @@ test("P1 and P2.1 document catalogue exposes required document types", () => {
       "overdue_reminder",
       "demand_letter",
       "ageing_report",
+      "price_list",
+      "promotion_sheet",
       "goods_return_note",
       "refund_voucher",
       "return_authorisation",

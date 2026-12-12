@@ -39,11 +39,11 @@ describe("SalesPricingPage", () => {
     );
 
     await screen.findByText("No promotions.");
-    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "NOVEMBER" } });
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "November offer" } });
+    fireEvent.change(screen.getByLabelText("Code", { selector: "#promotion-code" }), { target: { value: "NOVEMBER" } });
+    fireEvent.change(screen.getByLabelText("Name", { selector: "#promotion-name" }), { target: { value: "November offer" } });
     fireEvent.change(screen.getByLabelText("Type"), { target: { value: "amount" } });
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "15.50" } });
-    fireEvent.change(screen.getByLabelText("Effective from"), {
+    fireEvent.change(screen.getByLabelText("Effective from", { selector: "#promotion-from" }), {
       target: { value: "2026-11-01" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create promotion" }));

@@ -14,6 +14,7 @@ import {
   type SalesPromotionFormValues,
 } from "@/lib/schemas/sales";
 import { toast } from "sonner";
+import { useState } from "react";
 
 const initialValues: SalesPromotionFormValues = {
   code: "",
@@ -36,6 +37,21 @@ export function SalesPricingPage() {
   const createPromotionAction = useAction({
     mutationFn: (body: Record<string, unknown>) => v1Api.promotions.create(token!, body),
     invalidate: [queryKeys.sales.promotions()],
+  });
+  const priceListQuery = useList(
+    ["sales","price-lists"],
+    ({ signal }) => v1Api.priceLists.list(token!, signal),
+    { enabled: Boolean(token) },
+  );
+  const [priceListDraft, setPriceListDraft] = useState({
+    code: "",
+    name: "",
+    effective_from: new Date().toISOString().slice(0,10),
+    effective_to: "",
+  });
+  const createPriceListAction = useAction({
+    mutationFn: (body: Record<string, unknown>) => v1Api.priceLists.create(token!, body),
+    invalidate: [["sales","price-lists"]],
   });
   const form = useForm<SalesPromotionFormValues>({
     resolver: zodResolver(salesPromotionSchema),
@@ -62,6 +78,32 @@ export function SalesPricingPage() {
   const promotions = promotionQuery.data ?? [];
   return (
     <div className="space-y-4">
+      <Card>
+        <CardHeader><CardTitle>Price lists</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-4">
+            <div><Label htmlFor="price-list-code">Code</Label><Input id="price-list-code" value={priceListDraft.code}
+              onChange={(event)=>setPriceListDraft({...priceListDraft,code:event.target.value})}/></div>
+            <div><Label htmlFor="price-list-name">Name</Label><Input id="price-list-name" value={priceListDraft.name}
+              onChange={(event)=>setPriceListDraft({...priceListDraft,name:event.target.value})}/></div>
+            <div><Label htmlFor="price-list-from">Effective from</Label><Input id="price-list-from" type="date" value={priceListDraft.effective_from}
+              onChange={(event)=>setPriceListDraft({...priceListDraft,effective_from:event.target.value})}/></div>
+            <div><Label htmlFor="price-list-to">Effective to</Label><Input id="price-list-to" type="date" value={priceListDraft.effective_to}
+              onChange={(event)=>setPriceListDraft({...priceListDraft,effective_to:event.target.value})}/></div>
+          </div>
+          <Button type="button" disabled={!priceListDraft.code || !priceListDraft.name}
+            onClick={async()=>{try{await createPriceListAction.mutateAsync({...priceListDraft,effective_to:priceListDraft.effective_to||null});setPriceListDraft({code:"",name:"",effective_from:new Date().toISOString().slice(0,10),effective_to:""});toast.success("Price list version saved")}catch(error){toast.error(error instanceof Error?error.message:"Unable to save price list")}}}>Save price list</Button>
+          <div className="space-y-2">
+            {(priceListQuery.data ?? []).map((row)=>(
+              <div key={String(row.id)} className="flex justify-between rounded border p-3 text-sm">
+                <span>{String(row.code)} · {String(row.name)} · v{String(row.version || 1)}</span>
+                <span className="text-muted-foreground">{String(row.effective_from)} to {String(row.effective_to||"open")} · {String(row.item_count||0)} items</span>
+              </div>
+            ))}
+            {!priceListQuery.isPending && (priceListQuery.data ?? []).length===0 && <p className="text-sm text-muted-foreground">No price lists.</p>}
+          </div>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle>Promotion engine</CardTitle>
@@ -185,6 +227,10 @@ export function SalesPricingPage() {
                 </div>
               </div>
               <StatusBadge status={String(row.status)} />
+              {String(row.status) === "pending" && (
+                <Button type="button" size="sm" variant="outline" className="ml-2"
+                  onClick={async()=>{try{await v1Api.promotions.approve(token!,String(row.id));await promotionQuery.refetch();toast.success("Promotion approved")}catch(error){toast.error(error instanceof Error?error.message:"Unable to approve promotion")}}}>Approve</Button>
+              )}
             </div>
           ))}
           {!promotionQuery.isPending && !promotionQuery.isError && promotions.length === 0 && (

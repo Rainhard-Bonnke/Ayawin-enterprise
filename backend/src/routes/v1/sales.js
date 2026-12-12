@@ -1716,6 +1716,58 @@ router.get("/analytics/summary", requirePermission("sales.view"), async (req, re
   });
 });
 
+router.get("/price-lists", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT p.*,COUNT(i.id)::int AS item_count
+     FROM erp_price_lists p
+     LEFT JOIN erp_price_list_items i ON i.price_list_id=p.id AND i.company_id=p.company_id AND i.is_deleted=FALSE
+     WHERE p.company_id=$1 AND p.is_deleted=FALSE
+     GROUP BY p.id ORDER BY p.effective_from DESC,p.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/price-lists", requirePermission("sales.create"), async (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  const name = String(req.body?.name || "").trim();
+  if (!code || !name || !req.body?.effective_from) {
+    return res.status(400).json({ error: "Price-list code, name and effective date are required" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      `INSERT INTO erp_price_lists
+       (company_id,code,name,currency_code,effective_from,effective_to,is_default,is_active,version,created_by)
+       VALUES ($1,$2,$3,COALESCE($4,'KES'),$5,$6,$7,TRUE,1,$8)
+       ON CONFLICT (company_id,code) DO UPDATE SET name=EXCLUDED.name,effective_from=EXCLUDED.effective_from,
+         effective_to=EXCLUDED.effective_to,is_default=EXCLUDED.is_default,is_active=TRUE,
+         version=erp_price_lists.version+1,updated_by=EXCLUDED.created_by,updated_at=NOW()
+       RETURNING *`,
+      [req.user.company_id, code, name, req.body?.currency_code || "KES",
+        req.body.effective_from, req.body.effective_to || null, req.body?.is_default === true, req.user.id],
+    );
+    const snapshot = await client.query(
+      "SELECT * FROM erp_price_list_items WHERE company_id=$1 AND price_list_id=$2 AND is_deleted=FALSE",
+      [req.user.company_id, result.rows[0].id],
+    );
+    await client.query(
+      `INSERT INTO erp_price_list_versions
+       (company_id,price_list_id,version,effective_from,effective_to,snapshot,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+      [req.user.company_id, result.rows[0].id, result.rows[0].version,
+        result.rows[0].effective_from, result.rows[0].effective_to,
+        JSON.stringify(snapshot.rows), req.user.id],
+    );
+    await client.query("COMMIT");
+    return res.status(201).json(result.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
 router.get("/promotions", requirePermission("sales.view"), async (req, res) => {
   const result = await pool.query("SELECT * FROM erp_sales_promotions WHERE company_id=$1 ORDER BY created_at DESC", [req.user.company_id]);
   return res.json(result.rows);
@@ -1723,15 +1775,50 @@ router.get("/promotions", requirePermission("sales.view"), async (req, res) => {
 
 router.post("/promotions", requirePermission("sales.discount_approve"), async (req, res) => {
   const body = req.body || {};
-  const result = await pool.query(
-    `INSERT INTO erp_sales_promotions
-      (company_id, code, name, type, value, customer_group, branch_id, effective_from, effective_to, usage_limit, status, metadata)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) RETURNING *`,
-    [req.user.company_id, body.code, body.name, body.type, Number(body.value || 0), body.customer_group || null,
-     body.branch_id || null, body.effective_from, body.effective_to || null, body.usage_limit || null,
-     body.status || "draft", JSON.stringify(body.metadata || {})],
-  );
-  return res.status(201).json(result.rows[0]);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      `INSERT INTO erp_sales_promotions
+        (company_id, code, name, type, value, customer_group, branch_id, effective_from, effective_to, usage_limit, status, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11::jsonb) RETURNING *`,
+      [req.user.company_id, body.code, body.name, body.type, Number(body.value || 0), body.customer_group || null,
+       body.branch_id || null, body.effective_from, body.effective_to || null, body.usage_limit || null,
+       JSON.stringify(body.metadata || {})],
+    );
+    await persistApprovalRequest({
+      companyId: req.user.company_id,
+      documentType: "sales.promotion",
+      documentId: String(result.rows[0].id),
+      requestedBy: req.user.id,
+      amount: Number(body.value || 0),
+    }, client);
+    await client.query("COMMIT");
+    return res.status(202).json(result.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/promotions/:id/approve", requirePermission("sales.discount_approve"), async (req, res) => {
+  try {
+    const request = await getApprovalRequestForDocument({
+      companyId: req.user.company_id,
+      documentType: "sales.promotion",
+      documentId: req.params.id,
+    });
+    if (!request) return res.status(404).json({ error: "Promotion approval request not found" });
+    const result = await applyApprovalActionById(request.id, "approve", {
+      id: req.user.id,
+      role: req.user.role,
+      position: req.user.position,
+      email: req.user.email,
+    }, { companyId: req.user.company_id, comment: req.body?.reason || "" });
+    return res.json(result);
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({ error: error.message });
+  }
 });
 
 router.get("/receivables/promises", requirePermission("sales.view"), async (req, res) => {
