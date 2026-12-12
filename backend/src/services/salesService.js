@@ -1116,6 +1116,11 @@ async function recordDeliveryProof({
   deliveredAt,
   proofNote,
   signatureUrl,
+  otpCode,
+  recipientName,
+  gpsLatitude,
+  gpsLongitude,
+  photoUrl,
   lines,
 }) {
   const hasProofLines = Array.isArray(lines) && lines.length > 0;
@@ -1280,6 +1285,11 @@ async function recordDeliveryProof({
            delivered_quantity = COALESCE($11, delivered_quantity),
            discrepancy_quantity = COALESCE($12, discrepancy_quantity),
            accepted_quantity = COALESCE($13, accepted_quantity),
+           otp_code = COALESCE($15, otp_code),
+           recipient_name = COALESCE($16, recipient_name),
+           gps_latitude = COALESCE($17, gps_latitude),
+           gps_longitude = COALESCE($18, gps_longitude),
+           photo_url = COALESCE($19, photo_url),
            updated_at = NOW(),
            updated_by = $14
        WHERE id = $1 AND company_id = $2
@@ -1299,6 +1309,11 @@ async function recordDeliveryProof({
         hasProofLines ? summary.discrepancy_quantity : null,
         hasProofLines ? summary.accepted_quantity : null,
         userId,
+        otpCode || null,
+        recipientName || null,
+        gpsLatitude == null ? null : Number(gpsLatitude),
+        gpsLongitude == null ? null : Number(gpsLongitude),
+        photoUrl || null,
       ],
     );
 
@@ -1517,11 +1532,22 @@ async function createSalesPickList({ companyId, userId, salesOrderId }) {
       [companyId, salesOrderId, order.warehouse_id, pickNo, userId],
     );
     for (const line of lines.rows) {
+      const fefoLot = await client.query(
+        `SELECT lot.id
+         FROM erp_inventory_lots lot
+         JOIN erp_items item ON item.id=lot.item_id AND item.company_id=lot.company_id
+         WHERE lot.company_id=$1 AND lot.warehouse_id=$2 AND lot.item_id=$3
+          AND lot.quantity>0 AND item.lot_tracking_enabled=TRUE
+         ORDER BY lot.expiry_date ASC,lot.batch_no ASC,lot.created_at ASC
+         LIMIT 1`,
+        [companyId, order.warehouse_id, line.item_id],
+      );
       await client.query(
         `INSERT INTO erp_sales_pick_list_lines (
-           company_id, pick_list_id, sales_order_line_id, item_id, quantity_to_pick
-         ) VALUES ($1,$2,$3,$4,$5)`,
-        [companyId, pickList.rows[0].id, line.sales_order_line_id, line.item_id, line.quantity_to_pick],
+           company_id, pick_list_id, sales_order_line_id, item_id, quantity_to_pick, lot_id
+         ) VALUES ($1,$2,$3,$4,$5,$6)`,
+        [companyId, pickList.rows[0].id, line.sales_order_line_id, line.item_id,
+         line.quantity_to_pick, fefoLot.rows[0]?.id || null],
       );
     }
     await logAudit({

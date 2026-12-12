@@ -84,6 +84,10 @@ export function DeliveryPage() {
   const [proofLines, setProofLines] = useState<ProofLine[]>([]);
   const [proofNote, setProofNote] = useState("");
   const [routeCode, setRouteCode] = useState("");
+  const [recipientName, setRecipientName] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [gpsLatitude, setGpsLatitude] = useState("");
+  const [gpsLongitude, setGpsLongitude] = useState("");
   const [customerConfirmed, setCustomerConfirmed] = useState(false);
   const [proofLoading, setProofLoading] = useState(false);
   const [proofSaving, setProofSaving] = useState(false);
@@ -208,6 +212,10 @@ export function DeliveryPage() {
       setProofNote(record.proof_note || "");
       setRouteCode(record.route_code || delivery.route || "");
       setCustomerConfirmed(Boolean(record.customer_confirmed));
+      setRecipientName("");
+      setOtpCode("");
+      setGpsLatitude("");
+      setGpsLongitude("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to load delivery proof");
     } finally {
@@ -226,6 +234,10 @@ export function DeliveryPage() {
           customer_confirmed: customerConfirmed,
           delivered_at: customerConfirmed ? new Date().toISOString() : undefined,
           proof_note: proofNote.trim() || undefined,
+          recipient_name: recipientName.trim() || undefined,
+          otp_code: otpCode.trim() || undefined,
+          gps_latitude: gpsLatitude ? Number(gpsLatitude) : undefined,
+          gps_longitude: gpsLongitude ? Number(gpsLongitude) : undefined,
           lines: proofLines.map(
             ({
               delivery_line_id,
@@ -572,6 +584,20 @@ export function DeliveryPage() {
                     ))}
                   </TableBody>
                 </Table>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="grid gap-1 text-sm">Recipient
+                  <Input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} placeholder="Recipient name" />
+                </label>
+                <label className="grid gap-1 text-sm">OTP
+                  <Input value={otpCode} onChange={(event) => setOtpCode(event.target.value)} placeholder="Delivery OTP" />
+                </label>
+                <label className="grid gap-1 text-sm">GPS latitude
+                  <Input type="number" step="0.0000001" value={gpsLatitude} onChange={(event) => setGpsLatitude(event.target.value)} />
+                </label>
+                <label className="grid gap-1 text-sm">GPS longitude
+                  <Input type="number" step="0.0000001" value={gpsLongitude} onChange={(event) => setGpsLongitude(event.target.value)} />
+                </label>
               </div>
               <label className="grid gap-1 text-sm">
                 Delivery notes / discrepancy details

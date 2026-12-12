@@ -285,6 +285,134 @@ router.post("/pick-lists/:id/confirm", requirePermission("sales.delivery.post"),
   }
 });
 
+router.post("/deliveries/:id/dispatch", requirePermission("sales.delivery.post"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const delivery = await client.query(
+      "SELECT * FROM erp_delivery_notes WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!delivery.rowCount) throw new Error("Delivery not found");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM erp_delivery_dispatches WHERE company_id=$1", [req.user.company_id]);
+    const dispatchNo = `DSP-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4, "0")}`;
+    const dispatch = await client.query(
+      `INSERT INTO erp_delivery_dispatches
+       (company_id,dispatch_no,delivery_note_id,vehicle_warehouse_id,driver_user_id,route_code,dispatch_at,status,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,NOW(),'dispatched',$7) RETURNING *`,
+      [req.user.company_id, dispatchNo, req.params.id, req.body?.vehicle_warehouse_id || null,
+        req.body?.driver_user_id || null, req.body?.route_code || null, req.user.id],
+    );
+    await client.query(
+      `UPDATE erp_delivery_notes SET route_code=$3,driver_user_id=$4,vehicle_warehouse_id=$5,
+       dispatch_status='dispatched',updated_by=$6,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2`,
+      [req.params.id, req.user.company_id, req.body?.route_code || null,
+        req.body?.driver_user_id || null, req.body?.vehicle_warehouse_id || null, req.user.id],
+    );
+    await logAudit({ client, companyId: req.user.company_id, userId: req.user.id,
+      entityType: "erp_delivery_dispatches", entityId: dispatch.rows[0].id,
+      action: "dispatch", newValues: { dispatch_no: dispatchNo, route_code: req.body?.route_code } });
+    await client.query("COMMIT");
+    return res.status(201).json(dispatch.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/deliveries/:id/load-sheet", requirePermission("sales.delivery.post"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const delivery = await client.query(
+      "SELECT * FROM erp_delivery_notes WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!delivery.rowCount) throw new Error("Delivery not found");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM erp_delivery_load_sheets WHERE company_id=$1", [req.user.company_id]);
+    const loadNo = `LOAD-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4, "0")}`;
+    const sheet = await client.query(
+      `INSERT INTO erp_delivery_load_sheets
+       (company_id,load_no,delivery_note_id,vehicle_warehouse_id,driver_user_id,route_code,status,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,'loaded',$7) RETURNING *`,
+      [req.user.company_id, loadNo, req.params.id, req.body?.vehicle_warehouse_id || null,
+        req.body?.driver_user_id || null, req.body?.route_code || null, req.user.id],
+    );
+    const lines = await client.query(
+      `SELECT dnl.id AS delivery_line_id,dnl.item_id,dnl.quantity
+       FROM erp_delivery_note_lines dnl WHERE dnl.delivery_note_id=$1 AND dnl.company_id=$2
+       ORDER BY dnl.line_no`,
+      [req.params.id, req.user.company_id],
+    );
+    for (const line of lines.rows) {
+      await client.query(
+        `INSERT INTO erp_delivery_load_lines
+         (company_id,load_sheet_id,delivery_line_id,item_id,quantity)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [req.user.company_id, sheet.rows[0].id, line.delivery_line_id, line.item_id, line.quantity],
+      );
+    }
+    await client.query("COMMIT");
+    return res.status(201).json({ ...sheet.rows[0], lines: lines.rows });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/deliveries/:id/fail", requirePermission("sales.delivery.post"), async (req, res) => {
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) return res.status(400).json({ error: "Failed delivery reason is required" });
+  const result = await pool.query(
+    `UPDATE erp_delivery_notes SET status='cancelled',dispatch_status='failed',failed_reason=$3,
+       updated_by=$4,updated_at=NOW() WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+     RETURNING *`,
+    [req.params.id, req.user.company_id, reason, req.user.id],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Delivery not found" });
+  return res.json(result.rows[0]);
+});
+
+router.post("/deliveries/:id/redelivery", requirePermission("sales.delivery.post"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const original = await client.query(
+      "SELECT * FROM erp_delivery_notes WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!original.rowCount) throw new Error("Original delivery not found");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM erp_delivery_notes WHERE company_id=$1", [req.user.company_id]);
+    const deliveryNo = `DN-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4, "0")}`;
+    const redelivery = await client.query(
+      `INSERT INTO erp_delivery_notes
+       (company_id,sales_order_id,warehouse_id,delivery_no,delivery_date,status,redelivery_of,dispatch_status,created_by)
+       VALUES ($1,$2,$3,$4,CURRENT_DATE,'draft',$5,'redelivery',$6) RETURNING *`,
+      [req.user.company_id, original.rows[0].sales_order_id, original.rows[0].warehouse_id,
+        deliveryNo, original.rows[0].id, req.user.id],
+    );
+    const lines = await client.query(
+      "SELECT so_line_id,item_id,quantity,unit_cost FROM erp_delivery_note_lines WHERE delivery_note_id=$1 AND company_id=$2",
+      [req.params.id, req.user.company_id],
+    );
+    for (const [index, line] of lines.rows.entries()) {
+      await client.query(
+        `INSERT INTO erp_delivery_note_lines
+         (company_id,delivery_note_id,so_line_id,line_no,item_id,quantity,unit_cost,created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [req.user.company_id, redelivery.rows[0].id, line.so_line_id, index + 1,
+          line.item_id, line.quantity, line.unit_cost, req.user.id],
+      );
+    }
+    await client.query("COMMIT");
+    return res.status(201).json(redelivery.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
 router.post("/deliveries", requirePermission("sales.delivery.post"), requireOwnPosOrder, async (req, res) => {
   try {
     const result = await sales.createAndPostDelivery({
@@ -318,6 +446,11 @@ router.post("/deliveries/:id/proof", requireAnyPermission("sales.create", "fleet
       deliveredAt: req.body.delivered_at,
       proofNote: req.body.proof_note,
       signatureUrl: req.body.signature_url,
+      otpCode: req.body.otp_code,
+      recipientName: req.body.recipient_name,
+      gpsLatitude: req.body.gps_latitude,
+      gpsLongitude: req.body.gps_longitude,
+      photoUrl: req.body.photo_url,
       lines: req.body.lines,
     });
     return res.json(result);

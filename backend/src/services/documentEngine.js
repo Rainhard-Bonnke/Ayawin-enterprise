@@ -20,6 +20,10 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "sales_order_confirmation",
   "proforma_invoice",
   "debit_note",
+  "pick_list",
+  "load_sheet",
+  "proof_of_delivery",
+  "route_settlement_sheet",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -365,7 +369,75 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
     totals = { subtotal: Number(header.amount), tax: 0, total: Number(header.amount) };
     title = "Official Receipt"; number = header.receipt_no; issuedAt = header.receipt_date;
-  } else if (documentType === "delivery_note") {
+  } else if (documentType === "pick_list") {
+    const pick = await db.query(
+      `SELECT pick.*, so.order_no, c.name AS party_name
+       FROM erp_sales_pick_lists pick
+       JOIN erp_sales_orders so ON so.id=pick.sales_order_id AND so.company_id=pick.company_id
+       JOIN erp_customers c ON c.id=so.customer_id AND c.company_id=so.company_id
+       WHERE pick.id=$1 AND pick.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = pick.rows[0];
+    if (!header) throw new Error("Pick list was not found");
+    const pickLines = await db.query(
+      `SELECT l.quantity_to_pick,l.quantity_picked,i.item_code,i.name AS item_name
+       FROM erp_sales_pick_list_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.pick_list_id=$1 AND l.company_id=$2`,
+      [documentId, companyId],
+    );
+    lines = pickLines.rows.map((line) => ({
+      description: `${line.item_code || ""} ${line.item_name}`.trim(),
+      quantity: Number(line.quantity_to_pick),
+      unitPrice: 0,
+      amount: 0,
+    }));
+    parties = { name: header.party_name };
+    totals = { subtotal: 0, tax: 0, total: 0 };
+    title = "Pick List"; number = header.pick_no; issuedAt = header.created_at;
+  } else if (documentType === "load_sheet") {
+    const load = await db.query(
+      `SELECT * FROM erp_delivery_load_sheets WHERE id=$1 AND company_id=$2`,
+      [documentId, companyId],
+    );
+    header = load.rows[0];
+    if (!header) throw new Error("Load sheet was not found");
+    const loadLines = await db.query(
+      `SELECT l.quantity,i.item_code,i.name AS item_name
+       FROM erp_delivery_load_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.load_sheet_id=$1 AND l.company_id=$2`,
+      [documentId, companyId],
+    );
+    lines = loadLines.rows.map((line) => ({
+      description: `${line.item_code || ""} ${line.item_name}`.trim(),
+      quantity: Number(line.quantity),
+      unitPrice: 0,
+      amount: 0,
+    }));
+    parties = { name: `Route ${header.route_code || "-"}` };
+    totals = { subtotal: 0, tax: 0, total: 0 };
+    title = "Load Sheet"; number = header.load_no; issuedAt = header.created_at;
+  } else if (documentType === "route_settlement_sheet") {
+    const closure = await db.query(
+      `SELECT rc.*, u.full_name AS driver_name
+       FROM erp_route_closures rc LEFT JOIN erp_users u ON u.id=rc.driver_user_id
+       WHERE rc.id=$1 AND rc.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = closure.rows[0];
+    if (!header) throw new Error("Route settlement was not found");
+    lines = [{
+      description: `Route ${header.route_code} - declared ${Number(header.declared_collection)} / matched ${Number(header.matched_collection)}`,
+      quantity: 1,
+      unitPrice: Number(header.collection_variance),
+      amount: Number(header.collection_variance),
+    }];
+    parties = { name: header.driver_name || "Driver", contact: header.route_code };
+    totals = { subtotal: Number(header.invoice_value), tax: 0, total: Number(header.matched_collection) };
+    title = "Route Settlement Sheet";
+    number = `RTE-${String(header.route_code).replace(/[^A-Z0-9]/gi, "-").toUpperCase()}-${String(header.route_date).slice(0,10)}`;
+    issuedAt = header.route_date;
+  } else if (documentType === "delivery_note" || documentType === "proof_of_delivery") {
     const delivery = await db.query(
       `SELECT d.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
        FROM erp_delivery_notes d JOIN erp_customers c ON c.id=d.customer_id AND c.company_id=d.company_id
@@ -388,7 +460,8 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     }));
     parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
     totals = { subtotal: 0, tax: 0, total: 0 };
-    title = "Delivery Note"; number = header.delivery_no; issuedAt = header.delivery_date;
+    title = documentType === "proof_of_delivery" ? "Proof of Delivery" : "Delivery Note";
+    number = header.delivery_no; issuedAt = header.delivery_date;
   } else if (documentType === "quotation") {
     const quote = await db.query(
       `SELECT q.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
