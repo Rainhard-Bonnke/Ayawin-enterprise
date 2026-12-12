@@ -766,6 +766,12 @@ async function applyApprovedDocumentTransition(client, request, actorId) {
       rejected: `UPDATE erp_sales_promotions SET status='cancelled',updated_at=NOW()
                  WHERE id=$1 AND company_id=$2 AND status IN ('draft','pending')`,
     },
+    "sales.return_authorisation": {
+      approved: `UPDATE erp_customer_credit_notes SET updated_at=NOW(),updated_by=$3
+                 WHERE id=$1 AND company_id=$2 AND status='draft'`,
+      rejected: `UPDATE erp_customer_credit_notes SET status='void',voided_by=$3,voided_at=NOW(),updated_by=$3,updated_at=NOW()
+                 WHERE id=$1 AND company_id=$2 AND status='draft'`,
+    },
     "inventory.stock_adjustment": {
       approved: `UPDATE erp_stock_adjustments SET status='approved', reviewed_by=$3, updated_at=NOW()
                  WHERE id=$1 AND company_id=$2 AND status IN ('draft','submitted') AND is_deleted=FALSE`,

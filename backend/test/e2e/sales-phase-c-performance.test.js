@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { getTestContext, getCustomerId, getItemId, pool } = require("./helpers");
 const sales = require("../../src/services/salesService");
 const creditNotes = require("../../src/services/customerCreditNoteService");
+const approval = require("../../src/services/approvalWorkflowService");
 const performance = require("../../src/services/salesPerformanceService");
 
 test("sales target and commission reflect posted invoice less posted customer return", async () => {
@@ -127,7 +128,27 @@ test("sales target and commission reflect posted invoice less posted customer re
     noteId: creditDraft.id,
     user: { id: context.reviewerId },
   });
-  assert.equal(postedCredit.status, "posted");
+  if (postedCredit.status === "pending_approval") {
+    const approvalRequest = await approval.getApprovalRequestForDocument({
+      companyId: context.companyId,
+      documentType: "sales.return_authorisation",
+      documentId: String(creditDraft.id),
+    });
+    await approval.applyApprovalActionById(
+      approvalRequest.id,
+      "approve",
+      { id: context.userId, role: "Sales Manager" },
+      { companyId: context.companyId, comment: "P2 acceptance credit-note approval" },
+    );
+    const approvedCredit = await creditNotes.postCreditNote({
+      companyId: context.companyId,
+      noteId: creditDraft.id,
+      user: { id: context.reviewerId },
+    });
+    assert.equal(approvedCredit.status, "posted");
+  } else {
+    assert.equal(postedCredit.status, "posted");
+  }
   const creditRow = (await pool.query(
     `SELECT subtotal FROM erp_customer_credit_notes WHERE company_id=$1 AND id=$2`,
     [context.companyId, postedCredit.id],
