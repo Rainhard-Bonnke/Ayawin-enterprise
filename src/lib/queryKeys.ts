@@ -122,6 +122,7 @@ export const queryKeys = {
   },
   procurement: {
     orders: () => ["procurement", "orders"] as const,
+    rfqs: () => ["procurement", "rfqs"] as const,
     goodsReceipts: () => ["procurement", "goods-receipts"] as const,
     purchaseRequisitions: () => ["procurement", "purchase-requisitions"] as const,
     supplierCredits: () => ["procurement", "supplier-credits"] as const,

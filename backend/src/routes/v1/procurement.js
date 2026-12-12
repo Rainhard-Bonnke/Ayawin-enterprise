@@ -380,6 +380,115 @@ router.post(
   },
 );
 
+router.get("/rfqs", requirePermission("procurement.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT r.*, COALESCE((SELECT COUNT(*) FROM erp_rfq_participants p WHERE p.rfq_id=r.id),0)::int AS participant_count,
+            COALESCE((SELECT COUNT(*) FROM erp_rfq_quotes q WHERE q.rfq_id=r.id),0)::int AS quote_count
+     FROM erp_rfq_headers r
+     WHERE r.company_id=$1 AND r.is_deleted=FALSE
+     ORDER BY r.request_date DESC,r.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/rfqs", requirePermission("procurement.create"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id',$1,true)", [String(req.user.company_id)]);
+    const header = await client.query(
+      `INSERT INTO erp_rfq_headers
+       (company_id,requisition_id,rfq_no,request_date,due_date,status,response_link,minimum_quotes,exception_reason,created_by,updated_by)
+       VALUES ($1,$2,$3,CURRENT_DATE,$4,'draft',$5,$6,$7,$8,$8) RETURNING *`,
+      [req.user.company_id, req.body?.requisition_id || null,
+        req.body?.rfq_no || `RFQ-${Date.now()}`, req.body?.due_date || null,
+        req.body?.response_link || null, Number(req.body?.minimum_quotes || 3),
+        req.body?.exception_reason || null, req.user.id],
+    );
+    for (const [index, vendorId] of (Array.isArray(req.body?.vendor_ids) ? req.body.vendor_ids : []).entries()) {
+      await client.query(
+        `INSERT INTO erp_rfq_participants
+         (company_id,rfq_id,vendor_id,status,response_link,invited_by)
+         VALUES ($1,$2,$3,'sent',$4,$5)
+         ON CONFLICT (rfq_id,vendor_id) DO UPDATE SET status='sent',response_link=EXCLUDED.response_link`,
+        [req.user.company_id, header.rows[0].id, vendorId,
+          req.body?.response_link || null, req.user.id],
+      );
+    }
+    await client.query("COMMIT");
+    return res.status(201).json(header.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message || "Unable to create RFQ" });
+  } finally { client.release(); }
+});
+
+router.post("/rfqs/:id/quotes", requirePermission("procurement.create"), async (req, res) => {
+  try {
+    const quote = await pool.query(
+      `INSERT INTO erp_rfq_quotes
+       (company_id,rfq_id,vendor_id,quote_no,status,total_amount,lead_time_days,payment_terms,weighted_score,attachment_url,created_by)
+       VALUES ($1,$2,$3,$4,'submitted',$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (rfq_id,vendor_id) DO UPDATE SET
+         quote_no=EXCLUDED.quote_no,total_amount=EXCLUDED.total_amount,lead_time_days=EXCLUDED.lead_time_days,
+         payment_terms=EXCLUDED.payment_terms,weighted_score=EXCLUDED.weighted_score,
+         attachment_url=EXCLUDED.attachment_url,status='submitted'
+       RETURNING *`,
+      [req.user.company_id, req.params.id, req.body?.vendor_id,
+        req.body?.quote_no || `QUOTE-${Date.now()}`, Number(req.body?.total_amount || 0),
+        req.body?.lead_time_days == null ? null : Number(req.body.lead_time_days),
+        req.body?.payment_terms || null, Number(req.body?.weighted_score || 0),
+        req.body?.attachment_url || null, req.user.id],
+    );
+    if (!quote.rowCount) return res.status(404).json({ error: "RFQ not found" });
+    await pool.query(
+      `UPDATE erp_rfq_participants SET status='quoted' WHERE company_id=$1 AND rfq_id=$2 AND vendor_id=$3`,
+      [req.user.company_id, req.params.id, req.body?.vendor_id],
+    );
+    return res.status(201).json(quote.rows[0]);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to record RFQ quote" });
+  }
+});
+
+router.post("/rfqs/:id/award", requirePermission("procurement.approve"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id',$1,true)", [String(req.user.company_id)]);
+    const rfq = await client.query(
+      `UPDATE erp_rfq_headers SET status='awarded',updated_by=$3,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE AND status IN ('sent','open','draft')
+       RETURNING *`,
+      [req.params.id, req.user.company_id, req.user.id],
+    );
+    if (!rfq.rowCount) throw new Error("RFQ is not awardable");
+    const quotes = await client.query(
+      `SELECT COUNT(*)::int AS quote_count FROM erp_rfq_quotes WHERE company_id=$1 AND rfq_id=$2`,
+      [req.user.company_id, req.params.id],
+    );
+    const policy = await client.query(
+      `SELECT minimum_quotes,exception_reason FROM erp_rfq_headers WHERE id=$1 AND company_id=$2`,
+      [req.params.id, req.user.company_id],
+    );
+    if (Number(quotes.rows[0].quote_count) < Number(policy.rows[0].minimum_quotes)
+      && !String(policy.rows[0].exception_reason || "").trim()) {
+      throw new Error("Minimum quote count not met; record an exception reason");
+    }
+    await client.query(
+      `UPDATE erp_rfq_quotes SET status='awarded',awarded_at=NOW(),awarded_by=$3,justification=$4
+       WHERE id=$1 AND company_id=$2`,
+      [req.body?.quote_id, req.user.company_id, req.user.id, req.body?.justification || null],
+    );
+    await client.query("COMMIT");
+    return res.json(rfq.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message || "Unable to award RFQ" });
+  } finally { client.release(); }
+});
+
 router.get("/purchase-orders", requirePermission("procurement.view"), async (req, res) => {
   const status = req.query.status;
   const params = [req.user.company_id];
@@ -449,6 +558,43 @@ router.post(
     } catch (err) {
       return res.status(err.statusCode || 400).json({ error: err.message });
     }
+  },
+);
+
+router.post(
+  "/purchase-orders/:id/amend",
+  requirePermission("procurement.create"),
+  async (req, res) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.company_id',$1,true)", [String(req.user.company_id)]);
+      const po = await client.query(
+        `SELECT * FROM erp_purchase_orders WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE`,
+        [req.params.id, req.user.company_id],
+      );
+      if (!po.rowCount) throw new Error("Purchase order not found");
+      const nextVersion = Number(po.rows[0].version_no || 1) + 1;
+      const amendment = await client.query(
+        `INSERT INTO erp_purchase_order_amendments
+         (company_id,purchase_order_id,version_no,snapshot,reason,status,created_by)
+         VALUES ($1,$2,$3,$4::jsonb,$5,'pending_approval',$6) RETURNING *`,
+        [req.user.company_id, req.params.id, nextVersion,
+          JSON.stringify(req.body?.snapshot || po.rows[0]),
+          String(req.body?.reason || "").trim() || "Purchase order amendment",
+          req.user.id],
+      );
+      await client.query(
+        `UPDATE erp_purchase_orders SET status='submitted',updated_by=$3,updated_at=NOW()
+         WHERE id=$1 AND company_id=$2`,
+        [req.params.id, req.user.company_id, req.user.id],
+      );
+      await client.query("COMMIT");
+      return res.status(202).json(amendment.rows[0]);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: error.message || "Unable to amend purchase order" });
+    } finally { client.release(); }
   },
 );
 
@@ -574,6 +720,49 @@ router.post("/suppliers", requirePermission("procurement.create"), async (req, r
     return res.status(201).json(vendor.rows[0]);
   } catch (error) {
     return res.status(400).json({ error: error.message || "Unable to create supplier" });
+  }
+});
+
+router.post("/suppliers/:id/submit", requirePermission("procurement.create"), async (req, res) => {
+  try {
+    const vendor = await pool.query(
+      `UPDATE erp_vendors
+       SET onboarding_status='pending_approval',
+           compliance_certificate_no=$3,
+           compliance_certificate_expiry=$4::date,
+           withholding_tax_category=$5,
+           bank_account_name=$6,
+           bank_account_no=$7,
+           bank_branch=$8,
+           updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+       RETURNING *`,
+      [req.params.id, req.user.company_id, req.body?.compliance_certificate_no || null,
+        req.body?.compliance_certificate_expiry || null, req.body?.withholding_tax_category || null,
+        req.body?.bank_account_name || null, req.body?.bank_account_no || null, req.body?.bank_branch || null],
+    );
+    if (!vendor.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    return res.status(202).json(vendor.rows[0]);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to submit supplier onboarding" });
+  }
+});
+
+router.post("/suppliers/:id/approve", requirePermission("procurement.approve"), async (req, res) => {
+  try {
+    const vendor = await pool.query(
+      `UPDATE erp_vendors
+       SET onboarding_status='approved',is_active=TRUE,approved_at=NOW(),approved_by=$3,
+           rejected_reason=NULL,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+         AND onboarding_status='pending_approval'
+       RETURNING *`,
+      [req.params.id, req.user.company_id, req.user.id],
+    );
+    if (!vendor.rowCount) return res.status(409).json({ error: "Supplier is not awaiting approval" });
+    return res.json(vendor.rows[0]);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to approve supplier" });
   }
 });
 

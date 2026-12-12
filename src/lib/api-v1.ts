@@ -1134,6 +1134,23 @@ export const v1Api = {
         { method: "POST" },
         token,
       ),
+    rfqs: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /procurement/rfqs".trim(), { signal }, token),
+    createRfq: (token: string, payload: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/procurement/rfqs", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }, token),
+    recordRfqQuote: (token: string, rfqId: string, payload: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(`/procurement/rfqs/${rfqId}/quotes`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }, token),
+    awardRfq: (token: string, rfqId: string, payload: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(`/procurement/rfqs/${rfqId}/award`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }, token),
     purchaseOrders: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/procurement/purchase-orders", { signal }, token),
     purchaseOrder: (token: string, id: string) =>

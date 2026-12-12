@@ -98,6 +98,16 @@ async function ensureYearlyPartitions(client, parentTable, prefix) {
       PARTITION OF ${parentTable}
       FOR VALUES FROM ('${from}') TO ('${to}');
     `);
+    if (parentTable === "erp_audit_log") {
+      await client.query(`ALTER TABLE ${partition} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${partition} FORCE ROW LEVEL SECURITY`);
+      await client.query(`DROP POLICY IF EXISTS erp_audit_log_tenant_company ON ${partition}`);
+      await client.query(
+        `CREATE POLICY erp_audit_log_tenant_company ON ${partition}
+         USING (company_id::text = current_setting('app.company_id', true))
+         WITH CHECK (company_id::text = current_setting('app.company_id', true))`,
+      );
+    }
   }
 }
 

@@ -610,7 +610,7 @@ async function applyApprovedDocumentTransition(client, request, actorId) {
       );
       const header = await client.query(
         `UPDATE erp_rfq_headers SET status='awarded',updated_at=NOW(),updated_by=$3
-         WHERE id=$1 AND company_id=$2 AND status IN ('sent','open')`,
+         WHERE id=$1 AND company_id=$2 AND status IN ('draft','sent','open')`,
         [awarded.rows[0].rfq_id, request.companyId, actorId],
       );
       if (!header.rowCount) throw new Error("RFQ is no longer open for award");

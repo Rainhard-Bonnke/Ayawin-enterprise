@@ -361,7 +361,7 @@ async function awardRfq({ companyId, userId, rfqId, quoteId, justification }) {
     await client.query("BEGIN");
     const rfq = await client.query(
       `SELECT * FROM erp_rfq_headers
-       WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE AND status IN ('sent','open') FOR UPDATE`,
+       WHERE id = $1 AND company_id = $2 AND is_deleted = FALSE AND status IN ('draft','sent','open') FOR UPDATE`,
       [rfqId, companyId],
     );
     if (!rfq.rowCount) throw new Error("Open RFQ not found");

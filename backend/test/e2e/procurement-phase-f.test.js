@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { getTestContext, pool } = require("./helpers");
 const procurement = require("../../src/services/procurementService");
 const { getApprovalRequestForDocument, applyApprovalActionById } = require("../../src/services/approvalWorkflowService");
+const approval = { getApprovalRequestForDocument, applyApprovalActionById };
 
 test("RFQ workflow awards a supplier and converts to a purchase order", async () => {
   const context = await getTestContext();
@@ -18,6 +19,17 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
     branchId: null,
     lines: [{ item_id: item.rows[0].id, quantity: 10, estimated_unit_cost: 100 }],
   });
+  const requisitionApproval = await approval.getApprovalRequestForDocument({
+    companyId: context.companyId,
+    documentType: "procurement.requisition",
+    documentId: String(requisition.id),
+  });
+  await approval.applyApprovalActionById(
+    requisitionApproval.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer" },
+    { companyId: context.companyId },
+  );
   await procurement.approvePurchaseRequisition({
     companyId: context.companyId,
     userId: context.reviewerId,
@@ -80,7 +92,7 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
 
   const awarded = await procurement.awardRfq({
     companyId: context.companyId,
-    userId: context.reviewerId,
+    userId: context.userId,
     rfqId: rfq.id,
     quoteId: quoteThree.id,
     justification: "Lowest compliant quote",
@@ -91,13 +103,13 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
     documentType: "procurement.rfq_award",
     documentId: String(quoteThree.id),
   });
-  const approval = await applyApprovalActionById(
+  const approvalResult = await applyApprovalActionById(
     approvalRequest.id,
     "approve",
     { id: context.reviewerId, role: "Procurement Officer" },
     { companyId: context.companyId },
   );
-  assert.equal(approval.status, "approved");
+  assert.equal(approvalResult.status, "approved");
 
   const po = await procurement.createPurchaseOrderFromRfq({
     companyId: context.companyId,
@@ -134,6 +146,17 @@ test("PO amendment and purchase return flow preserve versioning and return credi
     expectedDate: "2026-01-05",
     notes: "Test PO",
   });
+  const poApproval = await approval.getApprovalRequestForDocument({
+    companyId: context.companyId,
+    documentType: "procurement.po_approval",
+    documentId: String(po.id),
+  });
+  await approval.applyApprovalActionById(
+    poApproval.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer" },
+    { companyId: context.companyId },
+  );
   const approvedPo = await procurement.approvePurchaseOrder({
     companyId: context.companyId,
     userId: context.reviewerId,
