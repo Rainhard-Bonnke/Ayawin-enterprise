@@ -91,5 +91,6 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 - P2.7 Pricing and Discounts is Built: migration 160 adds price-list versions and promotion usage/approval fields; live price-list creation and dual-approved promotion evidence pass.
 - P2.8 Sales Targets and Commission is Built: migration 161 adds target versions and payroll-linked commission statements; Excel import, tier/clawback statement generation and live target/return achievement evidence pass.
 - P2.9 Sales Reports is Built: the sales analytics API and report screen provide dimension drill-down, receipt/return/eTIMS summaries and XLSX/PDF exports.
+- P2 business-outcome acceptance is Built: [the automated lead-to-commission E2E test](../backend/test/e2e/p2-business-outcome.test.js) executes lead conversion, quotation, approved discount/order, FEFO pick, delivery proof, tax invoice, M-Pesa receipt, dunning reminder, credit-note return/restock and target achievement/commission.
 - Clean-database sales end-to-end verification is currently blocked by migration `098_delivery_proof_attachments.sql` having a recorded checksum that differs from the shipped file. The migration history was not edited or bypassed.
 - Production deployment remains gated. The production company code has not been confirmed.
