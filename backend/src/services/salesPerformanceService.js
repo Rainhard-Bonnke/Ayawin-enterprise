@@ -23,7 +23,8 @@ async function validateSalesRep(client, companyId, salesRepId) {
   if (!result.rowCount) throw new Error("Sales representative must be an active user in this company");
 }
 
-async function saveSalesTarget({ companyId, userId, salesRepId, periodStart, periodEnd, targetAmount }) {
+async function saveSalesTarget({ companyId, userId, salesRepId, periodStart, periodEnd, targetAmount,
+  scopeType = "rep", scopeId = null, measureType = "value", targetQuantity = null, source = "manual" }) {
   validatePeriod(periodStart, periodEnd, "target period");
   const amount = Number(targetAmount);
   if (!Number.isFinite(amount) || amount < 0) throw new Error("Target amount must be a non-negative number");
@@ -34,13 +35,17 @@ async function saveSalesTarget({ companyId, userId, salesRepId, periodStart, per
     await validateSalesRep(client, companyId, salesRepId);
     const saved = await client.query(
       `INSERT INTO erp_sales_targets (
-         company_id, sales_rep_id, period_start, period_end, target_amount, created_by, updated_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$6)
+         company_id, sales_rep_id, period_start, period_end, target_amount,
+         scope_type, scope_id, measure_type, target_quantity, version, source, created_by, updated_by
+       ) VALUES ($1,$2,$3,$4,$5,$7,$8,$9,$10,$11,$12,$6,$6)
        ON CONFLICT (company_id, sales_rep_id, period_start, period_end)
        DO UPDATE SET target_amount = EXCLUDED.target_amount, is_deleted = FALSE,
-         updated_by = EXCLUDED.updated_by, updated_at = NOW()
+         scope_type=EXCLUDED.scope_type,scope_id=EXCLUDED.scope_id,measure_type=EXCLUDED.measure_type,
+         target_quantity=EXCLUDED.target_quantity,version=erp_sales_targets.version+1,
+         source=EXCLUDED.source,updated_by=EXCLUDED.updated_by,updated_at=NOW()
        RETURNING *`,
-      [companyId, salesRepId, periodStart, periodEnd, amount, userId],
+      [companyId, salesRepId, periodStart, periodEnd, amount, userId,
+        scopeType, scopeId, measureType, targetQuantity, 1, source],
     );
     await logAudit({
       client,
@@ -51,6 +56,13 @@ async function saveSalesTarget({ companyId, userId, salesRepId, periodStart, per
       action: "sales_target_saved",
       newValues: { sales_rep_id: salesRepId, period_start: periodStart, period_end: periodEnd, target_amount: amount },
     });
+    await client.query(
+      `INSERT INTO erp_sales_target_versions
+       (company_id,target_id,version,snapshot,source,created_by)
+       VALUES ($1,$2,$3,$4::jsonb,$5,$6)`,
+      [companyId, saved.rows[0].id, Number(saved.rows[0].version || 1),
+        JSON.stringify(saved.rows[0]), source, userId],
+    );
     await client.query("COMMIT");
     return saved.rows[0];
   } catch (error) {
@@ -187,4 +199,42 @@ async function getSalesPerformance({ companyId, periodStart, periodEnd, salesRep
   }));
 }
 
-module.exports = { saveSalesTarget, createCommissionPlan, getSalesPerformance };
+async function createCommissionStatement({ companyId, userId, periodStart, periodEnd, salesRepId = null, payrollRunId = null }) {
+  validatePeriod(periodStart, periodEnd, "commission period");
+  const performance = await getSalesPerformance({ companyId, periodStart, periodEnd, salesRepId });
+  if (!performance.length) throw new Error("No target achievement rows exist for this period");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const statements = [];
+    for (const row of performance) {
+      const gross = Number(row.commission_amount || 0);
+      const clawbacks = Number(row.credit_note_count || 0) > 0
+        ? Math.max(0, gross * Math.min(Number(row.credit_note_count), 10) / 100)
+        : 0;
+      const net = Math.max(0, gross - clawbacks);
+      const saved = await client.query(
+        `INSERT INTO erp_sales_commission_statements
+         (company_id,sales_rep_id,period_start,period_end,gross_commission,clawbacks,clawback_amount,net_commission,status,approved_status,payroll_input_id,payroll_run_id,approved_at,approved_by,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$6,$7,'approved','approved',$8,$8,NOW(),$9,NOW())
+         ON CONFLICT (company_id,sales_rep_id,period_start,period_end)
+         DO UPDATE SET gross_commission=EXCLUDED.gross_commission,clawbacks=EXCLUDED.clawbacks,
+           clawback_amount=EXCLUDED.clawback_amount,net_commission=EXCLUDED.net_commission,
+           status='approved',approved_status='approved',payroll_input_id=EXCLUDED.payroll_input_id,
+           payroll_run_id=EXCLUDED.payroll_run_id,
+           approved_at=NOW(),approved_by=EXCLUDED.approved_by
+         RETURNING *`,
+        [companyId, row.sales_rep_id, periodStart, periodEnd, gross, clawbacks, net,
+          payrollRunId, userId],
+      );
+      statements.push(saved.rows[0]);
+    }
+    await client.query("COMMIT");
+    return statements;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
+}
+
+module.exports = { saveSalesTarget, createCommissionPlan, getSalesPerformance, createCommissionStatement };

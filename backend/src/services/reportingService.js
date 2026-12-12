@@ -239,6 +239,83 @@ async function computeKpis(companyId) {
   return results;
 }
 
+async function getSalesAnalytics(companyId, filters = {}) {
+  const from = normalizeAsOfDate(filters.period_start || filters.from);
+  const to = normalizeAsOfDate(filters.period_end || filters.to);
+  const dimensionMap = {
+    customer: `c.name`,
+    rep: `COALESCE(u.full_name,u.username,'Unassigned')`,
+    branch: `COALESCE(b.name,'Unassigned')`,
+    product: `COALESCE(i.name,'Unassigned')`,
+    category: `COALESCE(cat.name,'Uncategorized')`,
+    route: `'Unassigned'`,
+  };
+  const dimension = dimensionMap[filters.dimension] ? filters.dimension : "customer";
+  const expression = dimensionMap[dimension];
+  const result = await pool.query(
+    `SELECT ${expression} AS dimension,
+            COUNT(DISTINCT inv.id)::int AS invoice_count,
+            COALESCE(SUM(il.line_total),0) AS gross_sales,
+            COALESCE(SUM(il.quantity * COALESCE(il.unit_cost,0)),0) AS cost,
+            COALESCE(SUM(il.line_total - il.quantity * COALESCE(il.unit_cost,0)),0) AS margin
+     FROM erp_customer_invoices inv
+     JOIN erp_customer_invoice_lines il ON il.invoice_id=inv.id AND il.company_id=inv.company_id
+     JOIN erp_customers c ON c.id=inv.customer_id AND c.company_id=inv.company_id
+     LEFT JOIN erp_users u ON u.id=inv.sales_rep_id AND u.company_id=inv.company_id
+     LEFT JOIN erp_branches b ON b.id=inv.branch_id AND b.company_id=inv.company_id
+     LEFT JOIN erp_items i ON i.id=il.item_id AND i.company_id=il.company_id
+     LEFT JOIN erp_item_categories cat ON cat.id=i.category_id
+     WHERE inv.company_id=$1 AND inv.is_deleted=FALSE
+       AND inv.status IN ('posted','partial','paid','overdue','credited')
+       AND inv.invoice_date BETWEEN $2::date AND $3::date
+     GROUP BY ${expression}
+     ORDER BY gross_sales DESC`,
+    [companyId, from, to],
+  );
+
+  const returns = await pool.query(
+    `SELECT COALESCE(SUM(total_amount),0) AS amount
+     FROM erp_customer_credit_notes
+     WHERE company_id=$1 AND status='posted' AND credit_date BETWEEN $2::date AND $3::date`,
+    [companyId, from, to],
+  );
+  const receipts = await pool.query(
+    `SELECT COALESCE(method,'Unassigned') AS method,
+            COALESCE(till_code,'Unassigned') AS till,
+            COALESCE(r.created_by::text,'Unassigned') AS cashier,
+            COALESCE(SUM(amount),0) AS amount
+     FROM erp_customer_receipts r
+     WHERE company_id=$1 AND status='posted'
+       AND receipt_date BETWEEN $2::date AND $3::date
+     GROUP BY method,till_code,r.created_by
+     ORDER BY amount DESC`,
+    [companyId, from, to],
+  );
+  const etims = await pool.query(
+    `SELECT status, COUNT(*)::int AS invoice_count, COALESCE(SUM(total_amount),0) AS total_amount
+     FROM erp_customer_invoices
+     WHERE company_id=$1 AND is_deleted=FALSE
+       AND invoice_date BETWEEN $2::date AND $3::date
+     GROUP BY status
+     ORDER BY status`,
+    [companyId, from, to],
+  );
+  return {
+    period_start: from,
+    period_end: to,
+    dimension,
+    rows: result.rows.map((row) => ({
+      ...row,
+      gross_sales: Number(row.gross_sales),
+      cost: Number(row.cost),
+      margin: Number(row.margin),
+    })),
+    returns: Number(returns.rows[0]?.amount || 0),
+    receipts: receipts.rows,
+    etims_status: etims.rows,
+  };
+}
+
 async function runStandardReport(companyId, reportKey, filters = {}) {
   switch (reportKey) {
     case "sales_summary": {
@@ -426,6 +503,7 @@ async function getBiDataset(companyId, dataset) {
 
 module.exports = {
   getDashboard,
+  getSalesAnalytics,
   getWidgetData,
   computeKpis,
   runStandardReport,

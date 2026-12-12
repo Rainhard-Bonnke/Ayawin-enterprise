@@ -67,6 +67,7 @@ import { Route as AppPlatformApprovalsRouteImport } from './routes/_app.platform
 import { Route as AppProcurementContractsTendersRouteImport } from './routes/_app.procurement.contracts-tenders'
 import { Route as AppProcurementRfqRouteImport } from './routes/_app.procurement.rfq'
 import { Route as AppSalesPricingRouteImport } from './routes/_app.sales.pricing'
+import { Route as AppSalesReportsRouteImport } from './routes/_app.sales.reports'
 import { Route as AppSalesCrmLeadsRouteImport } from './routes/_app.sales.crm.leads'
 import { Route as AppSalesPricingPromotionsRouteImport } from './routes/_app.sales.pricing.promotions'
 
@@ -360,6 +361,11 @@ const AppSalesPricingRoute = AppSalesPricingRouteImport.update({
   path: '/pricing',
   getParentRoute: () => AppSalesRoute,
 } as any)
+const AppSalesReportsRoute = AppSalesReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => AppSalesRoute,
+} as any)
 const AppSalesCrmLeadsRoute = AppSalesCrmLeadsRouteImport.update({
   id: '/crm/leads',
   path: '/crm/leads',
@@ -430,6 +436,7 @@ export interface FileRoutesByFullPath {
   '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
   '/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/sales/reports': typeof AppSalesReportsRoute
   '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
   '/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
@@ -491,6 +498,7 @@ export interface FileRoutesByTo {
   '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
   '/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/sales/reports': typeof AppSalesReportsRoute
   '/sales/crm/leads': typeof AppSalesCrmLeadsRoute
   '/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
@@ -554,6 +562,7 @@ export interface FileRoutesById {
   '/_app/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/_app/procurement/rfq': typeof AppProcurementRfqRoute
   '/_app/sales/pricing': typeof AppSalesPricingRouteWithChildren
+  '/_app/sales/reports': typeof AppSalesReportsRoute
   '/_app/sales/crm/leads': typeof AppSalesCrmLeadsRoute
   '/_app/sales/pricing/promotions': typeof AppSalesPricingPromotionsRoute
 }
@@ -617,6 +626,7 @@ export interface FileRouteTypes {
     | '/procurement/contracts-tenders'
     | '/procurement/rfq'
     | '/sales/pricing'
+    | '/sales/reports'
     | '/sales/crm/leads'
     | '/sales/pricing/promotions'
   fileRoutesByTo: FileRoutesByTo
@@ -678,6 +688,7 @@ export interface FileRouteTypes {
     | '/procurement/contracts-tenders'
     | '/procurement/rfq'
     | '/sales/pricing'
+    | '/sales/reports'
     | '/sales/crm/leads'
     | '/sales/pricing/promotions'
   id:
@@ -740,6 +751,7 @@ export interface FileRouteTypes {
     | '/_app/procurement/contracts-tenders'
     | '/_app/procurement/rfq'
     | '/_app/sales/pricing'
+    | '/_app/sales/reports'
     | '/_app/sales/crm/leads'
     | '/_app/sales/pricing/promotions'
   fileRoutesById: FileRoutesById
@@ -1157,6 +1169,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSalesPricingRouteImport
       parentRoute: typeof AppSalesRoute
     }
+    '/_app/sales/reports': {
+      id: '/_app/sales/reports'
+      path: '/reports'
+      fullPath: '/sales/reports'
+      preLoaderRoute: typeof AppSalesReportsRouteImport
+      parentRoute: typeof AppSalesRoute
+    }
     '/_app/sales/crm/leads': {
       id: '/_app/sales/crm/leads'
       path: '/crm/leads'
@@ -1212,11 +1231,13 @@ const AppSalesPricingRouteWithChildren = AppSalesPricingRoute._addFileChildren(
 
 interface AppSalesRouteChildren {
   AppSalesPricingRoute: typeof AppSalesPricingRouteWithChildren
+  AppSalesReportsRoute: typeof AppSalesReportsRoute
   AppSalesCrmLeadsRoute: typeof AppSalesCrmLeadsRoute
 }
 
 const AppSalesRouteChildren: AppSalesRouteChildren = {
   AppSalesPricingRoute: AppSalesPricingRouteWithChildren,
+  AppSalesReportsRoute: AppSalesReportsRoute,
   AppSalesCrmLeadsRoute: AppSalesCrmLeadsRoute,
 }
 

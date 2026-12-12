@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,10 @@ function currentPeriod() {
   };
 }
 
+function validDate(value: unknown) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
 const targetDefaults: SalesTargetFormValues = {
   sales_rep_id: "",
   period_start: "",
@@ -54,6 +59,9 @@ const commissionDefaults: CommissionPlanFormValues = {
 
 export function SalesTargetsPage() {
   const { token, user } = useAuth();
+  const [statementPeriodStart, setStatementPeriodStart] = useState("");
+  const [statementPeriodEnd, setStatementPeriodEnd] = useState("");
+  const [importing, setImporting] = useState(false);
   const canManage = hasPermission(user, "sales.target.manage");
   const representativesQuery = useList(
     queryKeys.crm.salesRepresentatives(),
@@ -97,6 +105,53 @@ export function SalesTargetsPage() {
       }),
     invalidate: [queryKeys.salesReports.list()],
   });
+  const createStatementAction = useAction({
+    mutationFn: () =>
+      v1Api.crm.createCommissionStatement(token!, {
+        period_start: statementPeriodStart || defaultRange.period_start,
+        period_end: statementPeriodEnd || defaultRange.period_end,
+      }),
+  });
+
+  const importTargets = async (file: File) => {
+    if (!token) return;
+    setImporting(true);
+    try {
+      const ExcelJS = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await file.arrayBuffer());
+      const sheet = workbook.worksheets[0];
+      if (!sheet) throw new Error("The workbook does not contain a worksheet");
+      const headerRow = sheet.getRow(1);
+      const headers = headerRow.values;
+      if (!Array.isArray(headers)) throw new Error("The worksheet has no header row");
+      let imported = 0;
+      for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
+        const row = sheet.getRow(rowNumber);
+        const values = Object.fromEntries(
+          headers.slice(1).map((header, index) => [String(header).trim(), row.getCell(index + 1).value]),
+        );
+        const salesRepId = String(values.sales_rep_id || "");
+        const targetAmount = Number(values.target_amount);
+        if (!salesRepId || !validDate(values.period_start) || !validDate(values.period_end)
+          || !Number.isFinite(targetAmount)) continue;
+        await v1Api.crm.saveSalesTarget(token, {
+          sales_rep_id: salesRepId,
+          period_start: String(values.period_start),
+          period_end: String(values.period_end),
+          target_amount: targetAmount,
+        });
+        imported += 1;
+      }
+      if (!imported) throw new Error("No valid target rows found");
+      toast.success(`${imported} sales targets imported`);
+      performanceQuery.refetch();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to import targets");
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const saveTarget = targetForm.handleSubmit(async (values) => {
     try {
@@ -266,6 +321,62 @@ export function SalesTargetsPage() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {canManage && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Commission statements and target import</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-end gap-3">
+            <div>
+              <Label htmlFor="statement-from">Statement period start</Label>
+              <Input
+                id="statement-from"
+                type="date"
+                value={statementPeriodStart}
+                onChange={(event) => setStatementPeriodStart(event.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="statement-to">Statement period end</Label>
+              <Input
+                id="statement-to"
+                type="date"
+                value={statementPeriodEnd}
+                onChange={(event) => setStatementPeriodEnd(event.target.value)}
+              />
+            </div>
+            <Button
+              type="button"
+              disabled={createStatementAction.isPending}
+              onClick={async () => {
+                try {
+                  await createStatementAction.mutateAsync();
+                  toast.success("Approved commission statement created");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Unable to create statement");
+                }
+              }}
+            >
+              {createStatementAction.isPending ? "Creating…" : "Create statement"}
+            </Button>
+            <div>
+              <Label htmlFor="target-import">Excel target import</Label>
+              <Input
+                id="target-import"
+                type="file"
+                accept=".xlsx"
+                disabled={importing}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void importTargets(file);
+                  event.target.value = "";
+                }}
+              />
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {representativesQuery.isError && (

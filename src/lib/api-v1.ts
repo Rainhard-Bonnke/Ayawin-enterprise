@@ -1441,6 +1441,12 @@ export const v1Api = {
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),
+    createCommissionStatement: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>[]>(
+        "/crm/commission-statements",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
     salesRepresentatives: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Array<{ id: string; username: string; full_name: string | null; email: string }>>(
         "/crm/sales-representatives",
@@ -2267,6 +2273,26 @@ export const v1Api = {
         period_end: string;
         rows: Record<string, unknown>[];
       }>(`/reports/sales-performance?${params}`, { signal }, token);
+    },
+    salesAnalytics: (
+      token: string,
+      filters: { period_start: string; period_end: string; dimension?: string },
+      signal?: AbortSignal,
+    ) => {
+      const params = new URLSearchParams({
+        period_start: filters.period_start,
+        period_end: filters.period_end,
+      });
+      if (filters.dimension) params.set("dimension", filters.dimension);
+      return apiV1Fetch<{
+        period_start: string;
+        period_end: string;
+        dimension: string;
+        rows: Record<string, unknown>[];
+        returns: number;
+        receipts: Record<string, unknown>[];
+        etims_status: Record<string, unknown>[];
+      }>(`/reports/sales-analytics?${params}`, { signal }, token);
     },
   },
   tax: {

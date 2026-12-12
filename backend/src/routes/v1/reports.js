@@ -69,6 +69,19 @@ router.get("/sales-performance", requirePermission("reports.view"), async (req, 
       periodEnd: req.query.period_end,
       salesRepId: req.query.sales_rep_id || null,
     });
+
+    router.get("/sales-analytics", requirePermission("reports.view"), async (req, res) => {
+      try {
+        const data = await reporting.getSalesAnalytics(req.user.company_id, {
+          period_start: req.query.period_start,
+          period_end: req.query.period_end,
+          dimension: req.query.dimension,
+        });
+        return res.json(data);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+    });
     return res.json({ period_start: req.query.period_start, period_end: req.query.period_end, rows });
   } catch (error) {
     return res.status(400).json({ error: error.message });

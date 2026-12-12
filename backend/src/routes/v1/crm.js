@@ -384,6 +384,11 @@ router.post("/sales-targets", requirePermission("sales.target.manage"), async (r
       periodStart: req.body?.period_start,
       periodEnd: req.body?.period_end,
       targetAmount: req.body?.target_amount,
+      scopeType: req.body?.scope_type,
+      scopeId: req.body?.scope_id,
+      measureType: req.body?.measure_type,
+      targetQuantity: req.body?.target_quantity,
+      source: req.body?.source,
     });
     return res.status(201).json(target);
   } catch (error) {
@@ -403,6 +408,22 @@ router.post("/commission-plans", requirePermission("sales.target.manage"), async
       effectiveTo: req.body?.effective_to || null,
     });
     return res.status(201).json(plan);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/commission-statements", requirePermission("sales.target.manage"), async (req, res) => {
+  try {
+    const statements = await salesPerformance.createCommissionStatement({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      periodStart: req.body?.period_start,
+      periodEnd: req.body?.period_end,
+      salesRepId: req.body?.sales_rep_id || null,
+      payrollRunId: req.body?.payroll_run_id || null,
+    });
+    return res.status(201).json(statements);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
