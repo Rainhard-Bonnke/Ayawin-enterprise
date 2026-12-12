@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Mail, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
+import { ApprovalTimeline } from "@/features/approvals/ApprovalTimeline";
 
 export function DocumentViewer({
   documentType,
@@ -13,6 +14,30 @@ export function DocumentViewer({
   const { token } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [approvalHistory, setApprovalHistory] = useState<unknown[]>([]);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    void fetch(
+      `/api/v1/platform/documents/${encodeURIComponent(documentType)}/${encodeURIComponent(documentId)}/approval-history`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    )
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return response.json();
+      })
+      .then((request) => {
+        if (!cancelled) {
+          setApprovalHistory(request?.actions && Array.isArray(request.actions) ? request.actions : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setApprovalHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, documentType, documentId]);
   const pdfUrl = `/api/v1/platform/documents/${encodeURIComponent(documentType)}/${encodeURIComponent(documentId)}/pdf`;
 
   const openPdf = async (download = false, copy = false) => {
@@ -48,7 +73,8 @@ export function DocumentViewer({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
       <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void openPdf(false, false)}>
         Preview
       </Button>
@@ -62,6 +88,13 @@ export function DocumentViewer({
         <Mail className="mr-1 h-3.5 w-3.5" /> Reprint COPY
       </Button>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      </div>
+      {approvalHistory.length > 0 && (
+        <div className="rounded-md border p-3">
+          <p className="mb-2 text-xs font-medium">Approval timeline</p>
+          <ApprovalTimeline actions={approvalHistory} />
+        </div>
+      )}
     </div>
   );
 }

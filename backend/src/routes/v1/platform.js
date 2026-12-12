@@ -25,6 +25,7 @@ const {
   ensureApprovalWorkflow,
   createDelegation,
   listApprovalDelegations,
+  getApprovalRequestForDocument,
 } = require("../../services/approvalWorkflowService");
 const {
   createDocumentAttachment,
@@ -498,6 +499,23 @@ router.get("/approvals/requests/:id", requirePermission("approvals.view"), async
     return res.status(500).json({ error: "Approval request could not be loaded" });
   }
 });
+
+router.get(
+  "/documents/:documentType/:documentId/approval-history",
+  requirePermission("documents.view"),
+  async (req, res) => {
+    try {
+      const request = await getApprovalRequestForDocument({
+        companyId: req.user.company_id,
+        documentType: req.params.documentType,
+        documentId: req.params.documentId,
+      });
+      return res.json(request || null);
+    } catch (error) {
+      return res.status(error.statusCode || 400).json({ error: error.message });
+    }
+  },
+);
 
 router.get(
   "/documents/:documentType/:documentId/attachments",

@@ -21,3 +21,23 @@ test("P1 platform routes expose organisation, notification preferences and impor
   assert.match(route, /\/imports\/jobs\/:id\/rollback/);
   assert.match(route, /\/documents\/:documentType\/:documentId\/attachments/);
 });
+
+test("P1 document viewer exposes approval history and P1.4 reapplies tenant RLS", () => {
+  const viewer = fs.readFileSync(
+    path.resolve(__dirname, "../../src/features/documents/DocumentViewer.tsx"),
+    "utf8",
+  );
+  const route = fs.readFileSync(path.resolve(__dirname, "../src/routes/v1/platform.js"), "utf8");
+  const rlsMigration = fs.readFileSync(
+    path.resolve(__dirname, "../migrations/162_p1_rls_and_application_role_completion.sql"),
+    "utf8",
+  );
+  assert.match(viewer, /Approval timeline/);
+  assert.match(viewer, /approval-history/);
+  assert.match(route, /approval-history/);
+  assert.match(route, /getApprovalRequestForDocument/);
+  assert.match(rlsMigration, /FORCE ROW LEVEL SECURITY/);
+  assert.match(rlsMigration, /ayawin_app/);
+  assert.match(rlsMigration, /ayawin_worker/);
+  assert.match(rlsMigration, /ayawin_migrations/);
+});
