@@ -2168,6 +2168,40 @@ export const v1Api = {
       ),
     futureEvents: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/hr/future-events", { signal }, token),
+    hrShifts: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/shifts", { signal }, token),
+    createHrShift: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/shifts", { method: "POST", body: JSON.stringify(body) }, token),
+    createHrRoster: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/rosters", { method: "POST", body: JSON.stringify(body) }, token),
+    hrOvertimeRequests: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/overtime-requests", { signal }, token),
+    createHrOvertimeRequest: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/overtime-requests", { method: "POST", body: JSON.stringify(body) }, token),
+    appraisalCycles: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/appraisal-cycles", { signal }, token),
+    createAppraisalCycle: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/appraisal-cycles", { method: "POST", body: JSON.stringify(body) }, token),
+    createAppraisalGoal: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/appraisal-goals", { method: "POST", body: JSON.stringify(body) }, token),
+    trainingSessions: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/training/sessions", { signal }, token),
+    createTrainingSession: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/training/sessions", { method: "POST", body: JSON.stringify(body) }, token),
+    createTrainingEnrolment: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/training/enrolments", { method: "POST", body: JSON.stringify(body) }, token),
+    disciplineCases: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/discipline/cases", { signal }, token),
+    createDisciplineCase: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/discipline/cases", { method: "POST", body: JSON.stringify(body) }, token),
+    benefitPlans: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/benefits/plans", { signal }, token),
+    createBenefitPlan: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/benefits/plans", { method: "POST", body: JSON.stringify(body) }, token),
+    createBenefitClaim: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/benefits/claims", { method: "POST", body: JSON.stringify(body) }, token),
+    hrReportsSummary: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/reports/summary", { signal }, token),
     createFutureEvent: (token: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         "/hr/future-events",

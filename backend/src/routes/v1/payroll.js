@@ -13,6 +13,34 @@ router.get("/config", requirePermission("hr.view"), async (req, res) => {
   return res.json(config);
 });
 
+router.get("/loans", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT l.*,e.employee_code,e.first_name,e.last_name
+     FROM erp_payroll_loans l
+     JOIN erp_employees e ON e.id=l.employee_id AND e.company_id=l.company_id
+     WHERE l.company_id=$1 ORDER BY l.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/loans", requirePermission("hr.create"), async (req, res) => {
+  const principal = Number(req.body?.principal_amount);
+  const monthly = Number(req.body?.monthly_deduction);
+  if (!req.body?.employee_id || !req.body?.loan_type || !Number.isFinite(principal) || principal < 0
+    || !Number.isFinite(monthly) || monthly < 0) {
+    return res.status(400).json({ error:"Valid employee, loan type, principal and monthly deduction are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_payroll_loans
+     (company_id,employee_id,loan_type,principal_amount,monthly_deduction,balance,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'active',$7) RETURNING *`,
+    [req.user.company_id,req.body.employee_id,req.body.loan_type,principal,monthly,
+      req.body.balance==null ? principal : Number(req.body.balance),req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
 router.get("/runs", requirePermission("hr.view"), async (req, res) => {
   const result = await pool.query(
     `SELECT pr.*, COUNT(ps.id)::int AS employee_count

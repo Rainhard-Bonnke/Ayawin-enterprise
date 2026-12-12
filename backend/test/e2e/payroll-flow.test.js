@@ -6,6 +6,13 @@ const remittances = require("../../src/services/payrollRemittanceService");
 
 test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
   const ctx = await getTestContext();
+  const approval = require("../../src/services/approvalWorkflowService");
+  await approval.ensureApprovalWorkflow({
+    companyId: ctx.companyId,
+    documentType: "payroll.run_approval",
+    name: "P6 payroll E2E approval",
+    steps: [{ stepOrder: 1, approverType: "user", approverId: ctx.reviewerId, minAmount: 0 }],
+  });
   const monthResult = await pool.query(
     `SELECT TO_CHAR(month_start, 'YYYY-MM-DD') AS payroll_month
      FROM erp_fiscal_periods fp
@@ -46,7 +53,19 @@ test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
 
   await assert.rejects(
     () => payroll.approvePayrollRun({ companyId: ctx.companyId, userId: ctx.userId, runId: run.run_id }),
-    /creator cannot approve/,
+    /creator cannot approve|Approval is required/,
+  );
+  const approvalRequest = await approval.getApprovalRequestForDocument({
+    companyId: ctx.companyId,
+    documentType: "payroll.run_approval",
+    documentId: String(run.run_id),
+  });
+  assert.ok(approvalRequest);
+  await approval.applyApprovalActionById(
+    approvalRequest.id,
+    "approve",
+    { id: ctx.reviewerId, role: "Finance Manager" },
+    { companyId: ctx.companyId, comment: "P6 payroll E2E approval" },
   );
   const approved = await payroll.approvePayrollRun({
     companyId: ctx.companyId,
@@ -95,7 +114,7 @@ test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
     userId: ctx.userId,
     remittanceId: obligation.id,
     amount: Number(obligation.amount_due),
-    paymentDate: String(run.payroll_month).slice(0, 10),
+    paymentDate: new Date().toISOString().slice(0, 10),
     bankAccountId: bank.rows[0].id,
     referenceNo: `E2E-KRA-${Date.now()}`,
   });

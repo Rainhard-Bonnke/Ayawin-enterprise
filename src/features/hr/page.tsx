@@ -38,6 +38,7 @@ import { useEmployeeOnboarding } from "@/features/hr/hooks/useEmployeeOnboarding
 import { useHrPayroll } from "@/features/hr/hooks/useHrPayroll";
 import { useLinkEmployeeAccount } from "@/features/hr/hooks/useLinkEmployeeAccount";
 import { OrganisationStructureTab } from "./OrganisationStructureTab";
+import { P6HrCompletionTabs } from "./P6HrCompletionTabs";
 type LifecycleEmployee = { id: string; name: string };
 const HR_TAB_VALUES = [
   "employees",
@@ -47,6 +48,11 @@ const HR_TAB_VALUES = [
   "leave",
   "organisation",
   "controls",
+  "performance",
+  "training",
+  "discipline",
+  "benefits",
+  "reports",
 ] as const;
 function localDateInputValue(date = new Date()) {
   const year = date.getFullYear();
@@ -292,6 +298,11 @@ export function HRPage() {
           <TabsTrigger value="leave">Leave</TabsTrigger>
           <TabsTrigger value="organisation">Organisation</TabsTrigger>
           <TabsTrigger value="controls">HR Controls</TabsTrigger>
+          <TabsTrigger value="performance">Performance</TabsTrigger>
+          <TabsTrigger value="training">Training</TabsTrigger>
+          <TabsTrigger value="discipline">Discipline</TabsTrigger>
+          <TabsTrigger value="benefits">Benefits</TabsTrigger>
+          <TabsTrigger value="reports">HR Reports</TabsTrigger>
         </TabsList>
 
         <EmployeeRegisterTab
@@ -338,6 +349,21 @@ export function HRPage() {
 
         <TabsContent value="controls" className="mt-4">
           <PhaseGWorkflows employees={apiEmployees} />
+        </TabsContent>
+        <TabsContent value="performance" className="mt-4">
+          <P6HrCompletionTabs tab="performance" />
+        </TabsContent>
+        <TabsContent value="training" className="mt-4">
+          <P6HrCompletionTabs tab="training" />
+        </TabsContent>
+        <TabsContent value="discipline" className="mt-4">
+          <P6HrCompletionTabs tab="discipline" />
+        </TabsContent>
+        <TabsContent value="benefits" className="mt-4">
+          <P6HrCompletionTabs tab="benefits" />
+        </TabsContent>
+        <TabsContent value="reports" className="mt-4">
+          <P6HrCompletionTabs tab="reports" />
         </TabsContent>
       </Tabs>
 

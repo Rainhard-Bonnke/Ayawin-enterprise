@@ -1743,4 +1743,261 @@ router.post("/attendance/import", requirePermission("hr.create"), async (req, re
   return res.json({ ok: true, imported });
 });
 
+router.get("/shifts", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_hr_shifts WHERE company_id=$1 AND is_active=TRUE ORDER BY shift_code`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/shifts", requirePermission("hr.create"), async (req, res) => {
+  const shiftCode = String(req.body?.shift_code || "").trim();
+  const name = String(req.body?.name || "").trim();
+  if (!shiftCode || !name || !req.body?.start_time || !req.body?.end_time) {
+    return res.status(400).json({ error: "Shift code, name, start and end times are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_hr_shifts
+     (company_id,shift_code,name,start_time,end_time,break_minutes,overnight,is_active,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,$8) RETURNING *`,
+    [req.user.company_id,shiftCode,name,req.body.start_time,req.body.end_time,
+      Number(req.body.break_minutes||0),Boolean(req.body.overnight),req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/rosters", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.employee_id || !req.body?.shift_id || !req.body?.roster_date) {
+    return res.status(400).json({ error: "Employee, shift and roster date are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_hr_rosters
+     (company_id,employee_id,shift_id,roster_date,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (company_id,employee_id,roster_date) DO UPDATE SET
+       shift_id=EXCLUDED.shift_id,status='scheduled',created_by=EXCLUDED.created_by
+     RETURNING *`,
+    [req.user.company_id,req.body.employee_id,req.body.shift_id,req.body.roster_date,
+      req.body.status||"scheduled",req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/overtime-requests", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT o.*,e.employee_code,e.first_name,e.last_name
+     FROM erp_hr_overtime_requests o
+     JOIN erp_employees e ON e.id=o.employee_id AND e.company_id=o.company_id
+     WHERE o.company_id=$1 ORDER BY overtime_date DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/overtime-requests", requirePermission("hr.create"), async (req, res) => {
+  const hours = Number(req.body?.hours);
+  if (!req.body?.employee_id || !req.body?.overtime_date || !Number.isFinite(hours) || hours <= 0) {
+    return res.status(400).json({ error: "Employee, date and positive hours are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_hr_overtime_requests
+     (company_id,employee_id,overtime_date,hours,reason,status,requested_by)
+     VALUES ($1,$2,$3,$4,$5,'submitted',$6) RETURNING *`,
+    [req.user.company_id,req.body.employee_id,req.body.overtime_date,hours,
+      req.body.reason||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/overtime-requests/:id/approve", requirePermission("hr.approve"), async (req, res) => {
+  const status = String(req.body?.decision || "approved");
+  if (!["approved","rejected"].includes(status)) return res.status(400).json({ error: "Decision must be approved or rejected" });
+  const result = await pool.query(
+    `UPDATE erp_hr_overtime_requests SET status=$3,approved_by=$4,approved_at=NOW()
+     WHERE id=$1 AND company_id=$2 AND status='submitted' RETURNING *`,
+    [req.params.id,req.user.company_id,status,req.user.id],
+  );
+  if (!result.rowCount) return res.status(409).json({ error: "Overtime request is not awaiting approval" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/appraisal-cycles", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_appraisal_cycles WHERE company_id=$1 ORDER BY period_start DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/appraisal-cycles", requirePermission("hr.create"), async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name || !req.body?.period_start || !req.body?.period_end) {
+    return res.status(400).json({ error: "Name and period are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_appraisal_cycles
+     (company_id,name,period_start,period_end,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+    [req.user.company_id,name,req.body.period_start,req.body.period_end,
+      req.body.status||"draft",req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/appraisal-goals", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.cycle_id || !req.body?.employee_id || !String(req.body?.goal || "").trim()) {
+    return res.status(400).json({ error: "Cycle, employee and goal are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_appraisal_goals
+     (company_id,cycle_id,employee_id,goal,kpi_name,target_value,actual_value,weight_percent,status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [req.user.company_id,req.body.cycle_id,req.body.employee_id,String(req.body.goal).trim(),
+      req.body.kpi_name||null,req.body.target_value||null,req.body.actual_value||null,
+      Number(req.body.weight_percent||0),req.body.status||"draft"],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/training/sessions", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_training_sessions WHERE company_id=$1 ORDER BY session_start DESC NULLS LAST`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/training/sessions", requirePermission("hr.create"), async (req, res) => {
+  const title = String(req.body?.title || "").trim();
+  if (!title) return res.status(400).json({ error: "Training title is required" });
+  const result = await pool.query(
+    `INSERT INTO erp_training_sessions
+     (company_id,title,provider,session_start,session_end,cost,status,certificate_valid_until,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [req.user.company_id,title,req.body.provider||null,req.body.session_start||null,
+      req.body.session_end||null,Number(req.body.cost||0),req.body.status||"planned",
+      req.body.certificate_valid_until||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/training/enrolments", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.session_id || !req.body?.employee_id) {
+    return res.status(400).json({ error: "Training session and employee are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_training_enrolments
+     (company_id,session_id,employee_id,attendance_status,evaluation_score,certificate_url)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (company_id,session_id,employee_id) DO UPDATE SET
+       attendance_status=EXCLUDED.attendance_status,evaluation_score=EXCLUDED.evaluation_score,
+       certificate_url=EXCLUDED.certificate_url
+     RETURNING *`,
+    [req.user.company_id,req.body.session_id,req.body.employee_id,
+      req.body.attendance_status||"enrolled",req.body.evaluation_score||null,req.body.certificate_url||null],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/discipline/cases", requirePermission("hr.approve"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT c.*,e.employee_code,e.first_name,e.last_name
+     FROM erp_discipline_cases c
+     JOIN erp_employees e ON e.id=c.employee_id AND e.company_id=c.company_id
+     WHERE c.company_id=$1 ORDER BY c.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/discipline/cases", requirePermission("hr.create"), async (req, res) => {
+  const incidentType = String(req.body?.incident_type || "").trim();
+  if (!req.body?.employee_id || !incidentType) {
+    return res.status(400).json({ error: "Employee and incident type are required" });
+  }
+  const count = await pool.query(`SELECT COUNT(*)::int AS count FROM erp_discipline_cases WHERE company_id=$1`, [req.user.company_id]);
+  const caseNo = `DISC-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(5,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_discipline_cases
+     (company_id,case_no,employee_id,incident_type,incident_date,description,status,
+      investigator_user_id,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'investigation',$7,$8) RETURNING *`,
+    [req.user.company_id,caseNo,req.body.employee_id,incidentType,
+      req.body.incident_date||null,req.body.description||null,
+      req.body.investigator_user_id||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/discipline/cases/:id/outcome", requirePermission("hr.approve"), async (req, res) => {
+  const status = String(req.body?.status || "outcome");
+  const result = await pool.query(
+    `UPDATE erp_discipline_cases SET status=$3,outcome=$4,warning_level=$5,
+       warning_expires_at=$6
+     WHERE id=$1 AND company_id=$2 RETURNING *`,
+    [req.params.id,req.user.company_id,status,req.body.outcome||null,
+      Number(req.body.warning_level||0),req.body.warning_expires_at||null],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Discipline case not found" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/benefits/plans", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_benefit_plans WHERE company_id=$1 AND is_active=TRUE ORDER BY plan_code`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/benefits/plans", requirePermission("hr.create"), async (req, res) => {
+  const code = String(req.body?.plan_code||"").trim();
+  const name = String(req.body?.name||"").trim();
+  if (!code || !name) return res.status(400).json({ error:"Plan code and name are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_benefit_plans
+     (company_id,plan_code,name,plan_type,annual_limit,taxable,is_active,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,TRUE,$7) RETURNING *`,
+    [req.user.company_id,code,name,req.body.plan_type||"other",req.body.annual_limit||null,
+      Boolean(req.body.taxable),req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/benefits/claims", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.enrolment_id || !req.body?.claim_date || Number(req.body?.amount)<=0) {
+    return res.status(400).json({ error:"Enrolment, date and positive amount are required" });
+  }
+  const count = await pool.query(`SELECT COUNT(*)::int AS count FROM erp_benefit_claims WHERE company_id=$1`, [req.user.company_id]);
+  const claimNo = `BCL-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(5,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_benefit_claims
+     (company_id,claim_no,enrolment_id,claim_date,amount,attachment_url,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'submitted',$7) RETURNING *`,
+    [req.user.company_id,claimNo,req.body.enrolment_id,req.body.claim_date,
+      Number(req.body.amount),req.body.attachment_url||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/reports/summary", requirePermission("hr.view"), async (req, res) => {
+  const [headcount, movement, leave, payroll, training, discipline] = await Promise.all([
+    pool.query(`SELECT COUNT(*)::int AS headcount FROM erp_employees WHERE company_id=$1 AND is_active=TRUE AND is_deleted=FALSE`, [req.user.company_id]),
+    pool.query(`SELECT COUNT(*)::int AS movements FROM erp_employee_lifecycle_events WHERE company_id=$1`, [req.user.company_id]),
+    pool.query(`SELECT COALESCE(SUM(balance_days),0) AS leave_liability_days FROM erp_leave_balances WHERE company_id=$1 AND is_deleted=FALSE`, [req.user.company_id]),
+    pool.query(`SELECT COALESCE(SUM(total_net),0) AS payroll_cost FROM erp_payroll_runs WHERE company_id=$1 AND status='posted' AND is_deleted=FALSE`, [req.user.company_id]),
+    pool.query(`SELECT COALESCE(SUM(cost),0) AS training_cost FROM erp_training_sessions WHERE company_id=$1`, [req.user.company_id]),
+    pool.query(`SELECT COUNT(*)::int AS open_cases FROM erp_discipline_cases WHERE company_id=$1 AND status<> 'closed'`, [req.user.company_id]),
+  ]);
+  return res.json({
+    headcount: headcount.rows[0].headcount,
+    movement: movement.rows[0].movements,
+    leave_liability_days: Number(leave.rows[0].leave_liability_days),
+    payroll_cost: Number(payroll.rows[0].payroll_cost),
+    training_cost: Number(training.rows[0].training_cost),
+    open_discipline_cases: discipline.rows[0].open_cases,
+  });
+});
+
 module.exports = router;
