@@ -26,6 +26,10 @@ test("P1 and P2.1 document catalogue exposes required document types", () => {
       "payslip",
       "purchase_order",
       "tax_invoice",
+      "pos_receipt",
+      "x_report",
+      "z_report",
+      "till_count_sheet",
     ].sort(),
   );
 });

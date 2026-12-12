@@ -1038,6 +1038,157 @@ router.post("/pos/till-sessions/:id/close", requirePermission("sales.receipt.cre
   } catch (error) { return res.status(400).json({ error: error.message }); }
 });
 
+router.get("/pos/till-sessions/:id/movement", requirePermission("sales.receipt.create"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_pos_till_movements
+     WHERE company_id=$1 AND till_session_id=$2
+     ORDER BY created_at DESC`,
+    [req.user.company_id, req.params.id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/pos/till-sessions/:id/movement", requirePermission("sales.receipt.create"), async (req, res) => {
+  const movementType = String(req.body?.movement_type || "").toLowerCase();
+  const amount = Number(req.body?.amount || 0);
+  if (!["cash_drop","paid_in","paid_out","till_count","shift_handover"].includes(movementType) ||
+      !Number.isFinite(amount) || amount < 0) {
+    return res.status(400).json({ error: "Valid movement type and non-negative amount are required" });
+  }
+  const session = await pool.query(
+    "SELECT id FROM erp_pos_till_sessions WHERE id=$1 AND company_id=$2",
+    [req.params.id, req.user.company_id],
+  );
+  if (!session.rowCount) return res.status(404).json({ error: "Till session not found" });
+  const inserted = await pool.query(
+    `INSERT INTO erp_pos_till_movements
+     (company_id,till_session_id,movement_type,amount,reference_no,notes,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [req.user.company_id, req.params.id, movementType, amount,
+      req.body?.reference_no || null, req.body?.notes || null, req.user.id],
+  );
+  await logAudit({
+    companyId: req.user.company_id,
+    userId: req.user.id,
+    entityType: "erp_pos_till_movements",
+    entityId: inserted.rows[0].id,
+    action: movementType,
+    newValues: { amount, reference_no: req.body?.reference_no || null },
+  });
+  return res.status(201).json(inserted.rows[0]);
+});
+
+router.post("/pos/tenders", requirePermission("sales.receipt.create"), async (req, res) => {
+  const tenders = Array.isArray(req.body?.tenders) ? req.body.tenders : [];
+  if (!tenders.length) return res.status(400).json({ error: "At least one POS tender is required" });
+  const total = tenders.reduce((sum, tender) => sum + Number(tender.amount || 0), 0);
+  if (!Number.isFinite(total) || total <= 0) return res.status(400).json({ error: "Tender total must be greater than zero" });
+  const allowed = new Set(["cash","mpesa","card","on_account"]);
+  if (tenders.some((tender) => !allowed.has(String(tender.payment_method))) ||
+      tenders.some((tender) => !Number.isFinite(Number(tender.amount)) || Number(tender.amount) < 0)) {
+    return res.status(400).json({ error: "Unsupported POS tender or invalid tender amount" });
+  }
+  const idempotencyKey = req.get("Idempotency-Key") || req.body?.idempotency_key;
+  if (!idempotencyKey) return res.status(400).json({ error: "Idempotency-Key is required for POS tenders" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [req.user.company_id, idempotencyKey]);
+    const previous = await client.query(
+      "SELECT * FROM erp_pos_tenders WHERE company_id=$1 AND idempotency_key=$2",
+      [req.user.company_id, idempotencyKey],
+    );
+    if (previous.rowCount) {
+      await client.query("COMMIT");
+      return res.json({ ok: true, idempotent: true, tender: previous.rows[0], tenders: [previous.rows[0]] });
+    }
+    const inserted = [];
+    for (const tender of tenders) {
+      const row = await client.query(
+        `INSERT INTO erp_pos_tenders
+         (company_id,receipt_id,sales_order_id,payment_method,amount,reference_no,status,idempotency_key,created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [req.user.company_id, req.body?.receipt_id || null, req.body?.sales_order_id || null,
+          tender.payment_method, Number(tender.amount), tender.reference_no || null,
+          tender.payment_method === "cash" || tender.payment_method === "on_account" ? "confirmed" : "pending",
+          inserted.length === 0 ? idempotencyKey : `${idempotencyKey}:${inserted.length + 1}`, req.user.id],
+      );
+      inserted.push(row.rows[0]);
+    }
+    await client.query("COMMIT");
+    return res.status(201).json({ ok: true, idempotent: false, total, tenders: inserted });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.post("/pos/offline-queue", requirePermission("sales.receipt.create"), async (req, res) => {
+  const idempotencyKey = req.get("Idempotency-Key") || req.body?.idempotency_key;
+  if (!idempotencyKey) return res.status(400).json({ error: "Idempotency-Key is required for offline POS sales" });
+  const payload = req.body?.payload;
+  if (!payload || typeof payload !== "object") return res.status(400).json({ error: "Offline POS payload is required" });
+  const result = await pool.query(
+    `INSERT INTO erp_pos_offline_queue
+     (company_id,idempotency_key,payload,sync_status,fiscalisation_status,created_at)
+     VALUES ($1,$2,$3,'pending','pending',NOW())
+     ON CONFLICT (company_id,idempotency_key) DO UPDATE SET payload=EXCLUDED.payload
+     RETURNING *`,
+    [req.user.company_id, idempotencyKey, JSON.stringify(payload)],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/pos/offline-queue", requirePermission("sales.receipt.create"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM erp_pos_offline_queue WHERE company_id=$1 ORDER BY created_at DESC LIMIT 500",
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.get("/pos/till-sessions/:id/report", requirePermission("sales.receipt.create"), async (req, res) => {
+  const reportType = String(req.query.type || "x").toLowerCase();
+  if (!["x","z","till_count","shift_handover"].includes(reportType)) {
+    return res.status(400).json({ error: "Unsupported POS report type" });
+  }
+  const session = await pool.query(
+    "SELECT * FROM erp_pos_till_sessions WHERE id=$1 AND company_id=$2",
+    [req.params.id, req.user.company_id],
+  );
+  if (!session.rowCount) return res.status(404).json({ error: "Till session not found" });
+  const receipts = await pool.query(
+    `SELECT payment_method,COUNT(*)::int AS count,COALESCE(SUM(amount),0) AS amount
+     FROM erp_customer_receipts
+     WHERE company_id=$1 AND till_session_id=$2 AND status='posted'
+     GROUP BY payment_method`,
+    [req.user.company_id, req.params.id],
+  );
+  const movements = await pool.query(
+    `SELECT movement_type,COALESCE(SUM(amount),0) AS amount
+     FROM erp_pos_till_movements
+     WHERE company_id=$1 AND till_session_id=$2
+     GROUP BY movement_type`,
+    [req.user.company_id, req.params.id],
+  );
+  const snapshot = {
+    report_type: reportType,
+    session: session.rows[0],
+    tender_totals: receipts.rows,
+    movements: movements.rows,
+  };
+  const count = await pool.query("SELECT COUNT(*)::int AS count FROM erp_pos_reports WHERE company_id=$1", [req.user.company_id]);
+  const reportNo = `${reportType.toUpperCase()}-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4,"0")}`;
+  const saved = await pool.query(
+    `INSERT INTO erp_pos_reports
+     (company_id,till_session_id,report_type,report_no,snapshot,variance_amount,created_by)
+     VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) RETURNING *`,
+    [req.user.company_id, req.params.id, reportType, reportNo, JSON.stringify(snapshot),
+      Number(req.query.variance_amount || 0), req.user.id],
+  );
+  return res.json(saved.rows[0]);
+});
+
 router.get("/customers/:id/statement", requirePermission("sales.view"), async (req, res) => {
   try {
     return res.json(await customerReceipts.getCustomerStatement({ companyId: req.user.company_id,

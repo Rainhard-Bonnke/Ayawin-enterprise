@@ -26,6 +26,8 @@ export function PosCheckoutPanel({
   onAmountReceivedChange,
   onQuantityChange,
   onCheckout,
+  splitTenders,
+  onSplitTenderChange,
 }: {
   cart: PosCartLine[];
   customers: BackendCustomer[];
@@ -44,6 +46,8 @@ export function PosCheckoutPanel({
   onAmountReceivedChange: (amount: string) => void;
   onQuantityChange: (id: string, quantity: number) => void;
   onCheckout: () => void;
+  splitTenders?: Array<{ payment_method: string; amount: string }>;
+  onSplitTenderChange?: (tenders: Array<{ payment_method: string; amount: string }>) => void;
 }) {
   return (
     <Card className="h-fit lg:sticky lg:top-20">
@@ -68,6 +72,34 @@ export function PosCheckoutPanel({
             ))}
           </select>
         </div>
+        {splitTenders && onSplitTenderChange && (
+          <div className="space-y-2 rounded-md border p-3">
+            <p className="text-sm font-medium">Split tender</p>
+            {splitTenders.map((tender, index) => (
+              <div key={index} className="grid grid-cols-2 gap-2">
+                <select className="h-9 rounded-md border px-2 text-sm" value={tender.payment_method}
+                  onChange={(event) => onSplitTenderChange(splitTenders.map((row, rowIndex) =>
+                    rowIndex === index ? { ...row, payment_method: event.target.value } : row))}>
+                  <option value="cash">Cash</option>
+                  <option value="mpesa">M-Pesa</option>
+                  <option value="card">Card</option>
+                  <option value="on_account">On account</option>
+                </select>
+                <Input type="number" min="0" step="0.01" value={tender.amount}
+                  onChange={(event) => onSplitTenderChange(splitTenders.map((row, rowIndex) =>
+                    rowIndex === index ? { ...row, amount: event.target.value } : row))} />
+              </div>
+            ))}
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="outline"
+                onClick={() => onSplitTenderChange([...splitTenders, { payment_method: "card", amount: "" }])}>Add tender</Button>
+              {splitTenders.length > 1 && (
+                <Button type="button" size="sm" variant="ghost"
+                  onClick={() => onSplitTenderChange(splitTenders.slice(0, -1))}>Remove tender</Button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="divide-y divide-border rounded-lg border border-border">
           {cart.map((line) => (
             <div key={line.id} className="flex items-center gap-2 p-3">

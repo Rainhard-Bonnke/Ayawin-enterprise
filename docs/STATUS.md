@@ -6,7 +6,7 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 
 | Module | Sub-module | Status | Evidence |
 |---|---|---|---|
-| Sales | POS | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
+| Sales | POS | Built | [P2.4 POS migration](../backend/migrations/157_p2_pos_completion.sql), [split-tender/offline/till routes](../backend/src/routes/v1/sales.js), [POS UI](../src/features/pos/page.tsx), [POS browser journey](../e2e/pos-checkout.spec.ts), and [P2.4 tests](../backend/test/p2-pos.test.js); live split tender, offline queue and till report evidence passes. |
 | Sales | Customer Relationship Management | Built | [P2.1 CRM migration](../backend/migrations/153_p2_crm_completion.sql), [CRM API](../backend/src/routes/v1/crm.js), [CRM service](../backend/src/services/crmSalesService.js), [CRM browser journey](../e2e/crm-workflow.spec.ts), and [P2.1 completion tests](../backend/test/p2-crm-completion.test.js); lead/quote/customer-360/complaint/visit workflows were executed against the migrated API and browser. |
 | Sales | Sales Orders | Built | [P2.2 order migration](../backend/migrations/154_p2_sales_order_versioning.sql), [amend/cancel routes](../backend/src/routes/v1/sales.js), [sales order browser journey](../e2e/sales-order.spec.ts), and [P2.2 tests](../backend/test/p2-sales-invoicing.test.js); live API amendment and cancellation evidence passed. |
 | Sales | Invoicing | Built | [P2.2 debit-note migration](../backend/migrations/155_p2_sales_documents.sql), [debit-note and invoice routes](../backend/src/routes/v1/sales.js), [invoice browser journey](../e2e/invoices-detail.spec.ts), [document engine](../backend/src/services/documentEngine.js), and P2.2 eTIMS pending-banner implementation; live debit-note GL posting passed. |
@@ -85,5 +85,6 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 - P2.1 CRM is Built: migration 153 adds CRM revisions, customer visit reports and complaint audit fields; lead conversion, quotation lifecycle, complaints, customer 360 and visit reports are covered by unit/API/browser evidence.
 - P2.2 Sales Orders and Invoicing is Built: migrations 154–155 add versioned order amendments/backorders and debit-note records; amendment/cancellation APIs, debit-note GL posting, browser journeys and eTIMS pending banner evidence pass.
 - P2.3 Delivery Management is Built: migration 156 adds proof metadata, dispatch/load sheets and re-delivery records; FEFO pick assignment, dispatch/load/fail/redelivery APIs, route closure and driver stock browser journeys pass.
+- P2.4 POS is Built: migration 157 adds split tenders, till movements/reports and offline fiscalisation queue; live split-tender/offline/report APIs, POS UI and browser checkout pass.
 - Clean-database sales end-to-end verification is currently blocked by migration `098_delivery_proof_attachments.sql` having a recorded checksum that differs from the shipped file. The migration history was not edited or bypassed.
 - Production deployment remains gated. The production company code has not been confirmed.

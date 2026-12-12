@@ -1449,6 +1449,39 @@ export const v1Api = {
       ),
   },
   sales: {
+    posTenders: (token: string, body: Record<string, unknown>, idempotencyKey: string) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/pos/tenders", {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "Idempotency-Key": idempotencyKey },
+      }, token),
+    posOfflineQueue: (token: string, body: Record<string, unknown>, idempotencyKey: string) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/pos/offline-queue", {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "Idempotency-Key": idempotencyKey },
+      }, token),
+    openPosTill: (token: string, openingFloat = 0) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/pos/till-sessions/open", {
+        method: "POST",
+        body: JSON.stringify({ opening_float: openingFloat }),
+      }, token),
+    closePosTill: (token: string, sessionId: string, countedCash: number) =>
+      apiV1Fetch<Record<string, unknown>>(`/sales/pos/till-sessions/${encodeURIComponent(sessionId)}/close`, {
+        method: "POST",
+        body: JSON.stringify({ counted_cash: countedCash }),
+      }, token),
+    posTillMovement: (token: string, sessionId: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(`/sales/pos/till-sessions/${sessionId}/movement`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    posTillReport: (token: string, sessionId: string, type: "x" | "z" | "till_count" | "shift_handover", varianceAmount = 0) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/sales/pos/till-sessions/${encodeURIComponent(sessionId)}/report?type=${type}&variance_amount=${varianceAmount}`,
+        {},
+        token,
+      ),
     deliveries: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<
         Array<{

@@ -24,6 +24,10 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "load_sheet",
   "proof_of_delivery",
   "route_settlement_sheet",
+  "pos_receipt",
+  "x_report",
+  "z_report",
+  "till_count_sheet",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -509,6 +513,50 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     title = "Customer Visit Report"; number = header.visit_no;
     issuedAt = String(header.visited_at || new Date()).slice(0, 10);
     preparedBy = header.visited_name || "Sales Representative";
+  } else if (documentType === "pos_receipt") {
+    const receipt = await db.query(
+      `SELECT r.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_customer_receipts r JOIN erp_customers c ON c.id=r.customer_id AND c.company_id=r.company_id
+       WHERE r.id=$1 AND r.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = receipt.rows[0];
+    if (!header) throw new Error("POS receipt was not found");
+    lines = [{
+      description: `POS payment by ${header.payment_method}`,
+      quantity: 1,
+      unitPrice: Number(header.amount),
+      amount: Number(header.amount),
+    }];
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.amount), tax: 0, total: Number(header.amount) };
+    title = "POS Receipt"; number = header.receipt_no; issuedAt = header.receipt_date;
+  } else if (documentType === "x_report" || documentType === "z_report" || documentType === "till_count_sheet") {
+    const report = await db.query(
+      "SELECT * FROM erp_pos_reports WHERE id=$1 AND company_id=$2",
+      [documentId, companyId],
+    );
+    header = report.rows[0];
+    if (!header) throw new Error("POS report was not found");
+    const snapshot = header.snapshot || {};
+    const totalsSnapshot = Array.isArray(snapshot.tender_totals) ? snapshot.tender_totals : [];
+    lines = totalsSnapshot.length
+      ? totalsSnapshot.map((row) => ({
+          description: String(row.payment_method || "Tender"),
+          quantity: Number(row.count || 1),
+          unitPrice: Number(row.amount || 0),
+          amount: Number(row.amount || 0),
+        }))
+      : [{ description: "No tender totals", quantity: 1, unitPrice: 0, amount: 0 }];
+    parties = { name: "Ayawin POS", contact: `Session ${String(header.till_session_id || "-")}` };
+    totals = {
+      subtotal: lines.reduce((sum, line) => sum + Number(line.amount), 0),
+      tax: 0,
+      total: lines.reduce((sum, line) => sum + Number(line.amount), 0),
+    };
+    title = documentType === "x_report" ? "X Report" : documentType === "z_report" ? "Z Report" : "Till Count Sheet";
+    number = header.report_no;
+    issuedAt = String(header.created_at || new Date()).slice(0, 10);
   } else if (documentType === "sales_order_confirmation" || documentType === "proforma_invoice") {
     const order = await db.query(
       `SELECT so.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone

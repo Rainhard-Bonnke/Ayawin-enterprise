@@ -22,6 +22,35 @@ import { queryKeys } from "@/lib/queryKeys";
 import { useUrlSearchParam } from "@/lib/urlSearchState";
 import { PosCheckoutPanel, type PosCartLine } from "./components/PosCheckoutPanel";
 
+async function queueOfflinePosSale(payload: Record<string, unknown>) {
+  if (typeof indexedDB === "undefined") throw new Error("IndexedDB is unavailable");
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("ayawin-pos", 1);
+    request.onupgradeneeded = () => {
+      const store = request.result.createObjectStore("offline-sales", { keyPath: "idempotency_key" });
+      store.createIndex("sync_status", "sync_status");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction("offline-sales", "readwrite");
+    transaction.objectStore("offline-sales").put({
+      idempotency_key: idempotencyKey,
+      payload,
+      sync_status: "pending",
+      fiscalisation_status: "pending",
+    });
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+  db.close();
+  return idempotencyKey;
+}
+
 export function PosPage() {
   const navigate = useNavigate();
   const { token, user } = useAuth();
@@ -57,6 +86,9 @@ export function PosPage() {
   const [customerId, setCustomerId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountReceived, setAmountReceived] = useState("");
+  const [splitTenders, setSplitTenders] = useState<Array<{ payment_method: string; amount: string }>>([
+    { payment_method: "cash", amount: "" },
+  ]);
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<{
     invoiceId: string;
@@ -65,6 +97,8 @@ export function PosPage() {
     total: number;
     change: number;
   } | null>(null);
+  const [heldSales, setHeldSales] = useState<Array<{ id: string; cart: PosCartLine[]; customerId: string }>>([]);
+  const [tillSessionId, setTillSessionId] = useState("");
 
   const setupQuery = useList(
     queryKeys.inventory.posSetup(),
@@ -186,6 +220,32 @@ export function PosPage() {
 
     setSubmitting(true);
     try {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const idempotencyKey = await queueOfflinePosSale({
+          customer_id: customerId,
+          warehouse_id: String(warehouses[0].id),
+          cart,
+          payment_method: paymentMethod,
+          split_tenders: splitTenders,
+          amount_received: received,
+          total,
+        });
+        if (token) {
+          try {
+            await v1Api.sales.posOfflineQueue(token, {
+              idempotency_key: idempotencyKey,
+              payload: { customer_id: customerId, cart, split_tenders: splitTenders, total },
+            }, idempotencyKey);
+          } catch {
+            // IndexedDB remains the durable offline queue until sync succeeds.
+          }
+        }
+        setCart([]);
+        setAmountReceived("");
+        toast.success("Offline sale queued; fiscalisation remains pending");
+        setSubmitting(false);
+        return;
+      }
       const order = await createSalesOrder(token, {
         customer_id: customerId,
         warehouse_id: String(warehouses[0].id),
@@ -229,6 +289,16 @@ export function PosPage() {
           reference_no: `POS-${order.id}`,
           notes: `${paymentMethod} payment`,
         });
+      }
+      const splitPayload = splitTenders
+        .map((tender) => ({ payment_method: tender.payment_method, amount: Number(tender.amount || 0) }))
+        .filter((tender) => tender.amount > 0);
+      if (splitPayload.length > 1) {
+        await v1Api.sales.posTenders(token, {
+          receipt_id: null,
+          sales_order_id: order.internal_id,
+          tenders: splitPayload,
+        }, crypto.randomUUID());
       }
       setLastSale({
         invoiceId: invoice.invoice_id,
@@ -280,7 +350,67 @@ export function PosPage() {
         <Button variant="outline" onClick={() => navigate({ to: "/login" })}>
           Exit POS
         </Button>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" disabled={!cart.length}
+            onClick={() => {
+              setHeldSales((current) => [...current, {
+                id: `HOLD-${Date.now()}`,
+                cart,
+                customerId,
+              }]);
+              setCart([]);
+              toast.success("Sale held");
+            }}>Hold sale</Button>
+          <Button type="button" variant="outline" disabled={!heldSales.length}
+            onClick={() => {
+              const held = heldSales.at(-1);
+              if (!held) return;
+              setCart(held.cart);
+              setCustomerId(held.customerId);
+              setHeldSales((current) => current.slice(0, -1));
+              toast.success("Held sale recalled");
+            }}>Recall sale</Button>
+        </div>
       </div>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-2 p-3">
+          <Button type="button" size="sm" variant="outline" disabled={!token}
+            onClick={async () => {
+              try {
+                const session = await v1Api.sales.openPosTill(token!, 0);
+                setTillSessionId(String(session.id));
+                toast.success("Till session opened");
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Unable to open till");
+              }
+            }}>Open till</Button>
+          {(["cash_drop","paid_in","paid_out"] as const).map((movement) => (
+            <Button type="button" size="sm" variant="outline" key={movement} disabled={!tillSessionId}
+              onClick={async () => {
+                const amount = Number(window.prompt(`Enter ${movement.replace("_"," ")} amount`) || 0);
+                if (!amount) return;
+                try {
+                  await v1Api.sales.posTillMovement(token!, tillSessionId, { movement_type: movement, amount });
+                  toast.success(`${movement.replace("_"," ")} recorded`);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Unable to record till movement");
+                }
+              }}>{movement.replace("_"," ")}</Button>
+          ))}
+          {(["x","z","till_count","shift_handover"] as const).map((report) => (
+            <Button type="button" size="sm" variant="outline" key={report} disabled={!tillSessionId}
+              onClick={async () => {
+                try {
+                  await v1Api.sales.posTillReport(token!, tillSessionId, report, 0);
+                  toast.success(`${report.toUpperCase()} report generated`);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Unable to generate report");
+                }
+              }}>{report === "x" ? "X report" : report === "z" ? "Z report" : report === "till_count" ? "Till count" : "Shift handover"}</Button>
+          ))}
+        </CardContent>
+      </Card>
 
       {lastSale && (
         <Card className="border-success/40 bg-success/5">
@@ -370,6 +500,8 @@ export function PosPage() {
           onAmountReceivedChange={setAmountReceived}
           onQuantityChange={updateQuantity}
           onCheckout={() => void completeSale()}
+          splitTenders={splitTenders}
+          onSplitTenderChange={setSplitTenders}
         />      </div>
     </div>
   );
