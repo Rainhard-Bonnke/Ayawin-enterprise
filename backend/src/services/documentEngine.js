@@ -31,6 +31,9 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "return_authorisation",
   "goods_return_note",
   "refund_voucher",
+  "overdue_reminder",
+  "demand_letter",
+  "ageing_report",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -617,6 +620,46 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
       totals = { subtotal: 0, tax: 0, total: 0 };
       title = "Return Authorisation"; number = header.return_no; issuedAt = header.created_at;
     }
+  } else if (documentType === "overdue_reminder" || documentType === "demand_letter") {
+    const invoice = await db.query(
+      `SELECT i.*,c.name AS party_name,c.email AS party_email,c.phone AS party_phone
+       FROM erp_customer_invoices i JOIN erp_customers c ON c.id=i.customer_id AND c.company_id=i.company_id
+       WHERE i.id=$1 AND i.company_id=$2`,
+      [documentId, companyId],
+    );
+    header = invoice.rows[0];
+    if (!header) throw new Error("Receivable document was not found");
+    const outstanding = Number(header.total_amount) - Number(header.amount_paid || 0) - Number(header.credited_amount || 0) - Number(header.written_off_amount || 0);
+    lines = [{ description: `Invoice ${header.invoice_no}`, quantity: 1, unitPrice: outstanding, amount: outstanding }];
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: outstanding, tax: 0, total: outstanding };
+    title = documentType === "demand_letter" ? "Demand Letter" : "Overdue Reminder";
+    number = documentType === "demand_letter" ? `DM-${header.invoice_no}` : `REM-${header.invoice_no}`;
+    issuedAt = new Date().toISOString().slice(0,10);
+  } else if (documentType === "ageing_report") {
+    const customer = await db.query(
+      "SELECT id,name,email,phone FROM erp_customers WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+      [documentId, companyId],
+    );
+    header = customer.rows[0];
+    if (!header) throw new Error("Customer was not found");
+    const ageing = await db.query(
+      `SELECT invoice_no,GREATEST(total_amount-amount_paid-credited_amount-written_off_amount,0) AS outstanding
+       FROM erp_customer_invoices
+       WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE
+       AND status IN ('posted','partial','overdue','paid')`,
+      [companyId, documentId],
+    );
+    lines = ageing.rows.length ? ageing.rows.map((row) => ({
+      description: row.invoice_no,
+      quantity: 1,
+      unitPrice: Number(row.outstanding),
+      amount: Number(row.outstanding),
+    })) : [{ description: "No open invoices", quantity: 1, unitPrice: 0, amount: 0 }];
+    parties = { name: header.name, email: header.email, contact: header.phone };
+    totals = { subtotal: ageing.rows.reduce((sum,row)=>sum+Number(row.outstanding),0), tax: 0,
+      total: ageing.rows.reduce((sum,row)=>sum+Number(row.outstanding),0) };
+    title = "Ageing Report"; number = `AGE-${String(header.id).slice(0,8).toUpperCase()}`; issuedAt = new Date().toISOString().slice(0,10);
   } else if (documentType === "sales_order_confirmation" || documentType === "proforma_invoice") {
     const order = await db.query(
       `SELECT so.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone

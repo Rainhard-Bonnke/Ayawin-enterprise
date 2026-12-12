@@ -1449,6 +1449,27 @@ export const v1Api = {
       ),
   },
   sales: {
+    receivableReceipts: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /sales/receivables/receipts".trim(), { signal }, token),
+    receivableCollectors: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /sales/receivables/collectors".trim(), { signal }, token),
+    assignReceivableCollector: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/receivables/collectors", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    dunningSchedules: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(" /sales/receivables/dunning-schedules".trim(), { signal }, token),
+    createDunningSchedule: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/receivables/dunning-schedules", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
+    submitCreditReview: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/sales/receivables/credit-reviews", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }, token),
     salesReturns: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>(" /sales/returns".trim(), { signal }, token),
     createSalesReturn: (token: string, body: Record<string, unknown>) =>

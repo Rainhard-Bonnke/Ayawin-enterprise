@@ -1119,6 +1119,131 @@ router.post("/receivables/collection-activities/:id/complete", requirePermission
   } catch (error) { return res.status(400).json({ error: error.message || "Unable to complete collection follow-up" }); }
 });
 
+router.get("/receivables/receipts", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT r.*,c.name AS customer_name,j.journal_no
+     FROM erp_customer_receipts r
+     JOIN erp_customers c ON c.id=r.customer_id AND c.company_id=r.company_id
+     LEFT JOIN erp_journals j ON j.id=r.journal_id AND j.company_id=r.company_id
+     WHERE r.company_id=$1 AND r.is_deleted=FALSE
+     ORDER BY r.receipt_date DESC,r.created_at DESC LIMIT 500`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/receivables/allocate", requirePermission("sales.receipt.create"), async (req, res) => {
+  try {
+    return res.json(await customerReceipts.allocateCustomerReceipt({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      receiptId: req.body?.receipt_id,
+      allocations: req.body?.allocations || [],
+    }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.get("/receivables/collectors", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT a.*,c.name AS customer_name,u.full_name AS collector_name
+     FROM erp_receivable_collectors a
+     JOIN erp_customers c ON c.id=a.customer_id AND c.company_id=a.company_id
+     JOIN erp_users u ON u.id=a.collector_id AND u.company_id=a.company_id
+     WHERE a.company_id=$1 AND a.active=TRUE
+     ORDER BY c.name,u.full_name`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/receivables/collectors", requirePermission("sales.create"), async (req, res) => {
+  if (!req.body?.customer_id || !req.body?.collector_id) {
+    return res.status(400).json({ error: "Customer and collector are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_receivable_collectors
+     (company_id,customer_id,collector_id,active,assigned_by)
+     VALUES ($1,$2,$3,TRUE,$4)
+     ON CONFLICT (company_id,customer_id,collector_id) DO UPDATE SET active=TRUE,assigned_at=NOW(),assigned_by=EXCLUDED.assigned_by
+     RETURNING *`,
+    [req.user.company_id, req.body.customer_id, req.body.collector_id, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/receivables/dunning-schedules", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM erp_dunning_schedules WHERE company_id=$1 ORDER BY name",
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/receivables/dunning-schedules", requirePermission("sales.create"), async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const body = String(req.body?.template_body || "").trim();
+  const frequency = String(req.body?.frequency || "weekly");
+  const channel = String(req.body?.channel || "email");
+  if (!name || !body || !["daily","weekly","monthly"].includes(frequency) ||
+      !["email","sms","both"].includes(channel)) {
+    return res.status(400).json({ error: "Valid dunning name, frequency, channel and template body are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_dunning_schedules
+     (company_id,customer_id,name,frequency,overdue_from_days,channel,template_subject,template_body,opt_out_respected,next_run_at,active,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,TRUE,$10)
+     ON CONFLICT (company_id,name) DO UPDATE SET frequency=EXCLUDED.frequency,overdue_from_days=EXCLUDED.overdue_from_days,
+       channel=EXCLUDED.channel,template_subject=EXCLUDED.template_subject,template_body=EXCLUDED.template_body,
+       next_run_at=EXCLUDED.next_run_at,active=TRUE
+     RETURNING *`,
+    [req.user.company_id, req.body?.customer_id || null, name, frequency,
+      Number(req.body?.overdue_from_days || 1), channel, req.body?.template_subject || null,
+      body, req.body?.next_run_at || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/receivables/credit-reviews", requirePermission("sales.approve"), async (req, res) => {
+  const limit = Number(req.body?.reviewed_limit);
+  const decision = String(req.body?.decision || "");
+  if (!req.body?.customer_id || !Number.isFinite(limit) || limit < 0 ||
+      !["approved","rejected","hold"].includes(decision)) {
+    return res.status(400).json({ error: "Customer, valid limit and decision are required" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const customer = await client.query(
+      "SELECT id,credit_limit,credit_hold FROM erp_customers WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE",
+      [req.body.customer_id, req.user.company_id],
+    );
+    if (!customer.rowCount) throw new Error("Customer not found");
+    await client.query(
+      `INSERT INTO erp_credit_reviews
+       (company_id,customer_id,reviewed_limit,previous_limit,decision,reason,reviewed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [req.user.company_id, req.body.customer_id, limit, Number(customer.rows[0].credit_limit || 0),
+        decision, req.body?.reason || null, req.user.id],
+    );
+    await client.query(
+      `UPDATE erp_customers
+       SET credit_limit=$3,credit_hold=$4,credit_hold_reason=$5,
+           credit_hold_at=CASE WHEN $4 THEN NOW() ELSE NULL END,
+           credit_hold_by=CASE WHEN $4 THEN $6::uuid ELSE NULL END,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2`,
+      [req.body.customer_id, req.user.company_id, decision === "approved" ? limit : customer.rows[0].credit_limit,
+        decision === "hold", decision === "hold" ? String(req.body?.reason || "Credit held") : null, req.user.id],
+    );
+    await client.query("COMMIT");
+    return res.status(201).json({ ok: true, customer_id: req.body.customer_id, decision, reviewed_limit: limit });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
 router.post("/receivables/dunning/reminders", requirePermission("sales.create"), async (req, res) => {
   try {
     return res.json(await arCollections.queueDunningReminders({

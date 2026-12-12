@@ -30,6 +30,12 @@ test("P1 and P2.1 document catalogue exposes required document types", () => {
       "x_report",
       "z_report",
       "till_count_sheet",
+      "overdue_reminder",
+      "demand_letter",
+      "ageing_report",
+      "goods_return_note",
+      "refund_voucher",
+      "return_authorisation",
     ].sort(),
   );
 });

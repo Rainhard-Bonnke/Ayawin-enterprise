@@ -44,15 +44,21 @@ export function AccountsReceivablePage() {
   const receivablesQuery = useList(
     queryKeys.receivables.snapshot(),
     async ({ signal }) => {
-      const [aging, activityRows] = await Promise.all([
+      const [aging, activityRows, receipts, collectors, dunningSchedules] = await Promise.all([
         v1Api.sales.receivablesAging(token!, signal),
         v1Api.sales.collectionActivities(token!, "open", signal),
+        v1Api.sales.receivableReceipts(token!, signal),
+        v1Api.sales.receivableCollectors(token!, signal),
+        v1Api.sales.dunningSchedules(token!, signal),
       ]);
       return {
         rows: aging.rows as Invoice[],
         activities: activityRows as CollectionActivity[],
         totals: aging.totals,
         asOf: aging.as_of,
+        receipts,
+        collectors,
+        dunningSchedules,
       };
     },
     { enabled: Boolean(token) },
@@ -61,6 +67,9 @@ export function AccountsReceivablePage() {
   const activities = receivablesQuery.data?.activities ?? [];
   const totals = receivablesQuery.data?.totals ?? {};
   const asOf = receivablesQuery.data?.asOf ?? "";
+  const receipts = receivablesQuery.data?.receipts ?? [];
+  const collectors = receivablesQuery.data?.collectors ?? [];
+  const dunningSchedules = receivablesQuery.data?.dunningSchedules ?? [];
   const loading = receivablesQuery.isPending;
   const payInvoiceAction = useAction({
     mutationFn: (input: {
@@ -105,6 +114,10 @@ export function AccountsReceivablePage() {
   const [nextActionDate, setNextActionDate] = useState("");
   const [promisedDate, setPromisedDate] = useState("");
   const [promisedAmount, setPromisedAmount] = useState("");
+  const [creditCustomerId, setCreditCustomerId] = useState("");
+  const [creditLimit, setCreditLimit] = useState("");
+  const [creditDecision, setCreditDecision] = useState("approved");
+  const [creditReason, setCreditReason] = useState("");
   const canCollect = user?.role === "Admin" || user?.permissions?.includes("sales.create");
 
   const load = async () => {
@@ -261,6 +274,97 @@ export function AccountsReceivablePage() {
         <Metric label="61â€“90 days overdue" value={KES(totals.days_61_90 || 0)} />
         <Metric label="Over 90 days overdue" value={KES(totals.days_over_90 || 0)} tone="danger" />
       </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card>
+          <CardContent className="p-4">
+            <h2 className="font-semibold">Receipt register</h2>
+            <div className="mt-3 space-y-2 text-sm">
+              {receipts.slice(0, 8).map((receipt) => (
+                <div key={String(receipt.id)} className="flex justify-between gap-2 border-b pb-2">
+                  <span>{String(receipt.receipt_no)} · {String(receipt.customer_name)}</span>
+                  <span className="font-medium">{KES(Number(receipt.amount))}</span>
+                </div>
+              ))}
+              {!receipts.length && <p className="text-muted-foreground">No receipts recorded.</p>}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <h2 className="font-semibold">Assigned collectors</h2>
+            <div className="mt-3 space-y-2 text-sm">
+              {collectors.slice(0, 8).map((collector) => (
+                <div key={String(collector.id)} className="border-b pb-2">
+                  {String(collector.customer_name)} · {String(collector.collector_name)}
+                </div>
+              ))}
+              {!collectors.length && <p className="text-muted-foreground">No collector assignments.</p>}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <h2 className="font-semibold">Dunning schedules</h2>
+            <div className="mt-3 space-y-2 text-sm">
+              {dunningSchedules.slice(0, 8).map((schedule) => (
+                <div key={String(schedule.id)} className="border-b pb-2">
+                  {String(schedule.name)} · {String(schedule.frequency)} · {String(schedule.channel)}
+                </div>
+              ))}
+              {!dunningSchedules.length && <p className="text-muted-foreground">No dunning schedules configured.</p>}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="space-y-1.5">
+            <Label htmlFor="credit-review-customer">Customer</Label>
+            <Input id="credit-review-customer" value={creditCustomerId}
+              onChange={(event) => setCreditCustomerId(event.target.value)} placeholder="Customer ID" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="credit-review-limit">Credit limit</Label>
+            <Input id="credit-review-limit" type="number" min="0" step="0.01"
+              value={creditLimit} onChange={(event) => setCreditLimit(event.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="credit-review-decision">Decision</Label>
+            <select id="credit-review-decision" className="h-10 w-full rounded-md border px-3 text-sm"
+              value={creditDecision} onChange={(event) => setCreditDecision(event.target.value)}>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="hold">Hold</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="credit-review-reason">Reason</Label>
+            <Input id="credit-review-reason" value={creditReason}
+              onChange={(event) => setCreditReason(event.target.value)} />
+          </div>
+          <div className="flex items-end">
+            <Button type="button" disabled={!creditCustomerId || creditLimit === ""}
+              onClick={async () => {
+                try {
+                  await v1Api.sales.submitCreditReview(token!, {
+                    customer_id: creditCustomerId,
+                    reviewed_limit: Number(creditLimit),
+                    decision: creditDecision,
+                    reason: creditReason,
+                  });
+                  toast.success("Credit review saved");
+                  setCreditCustomerId("");
+                  setCreditLimit("");
+                  setCreditReason("");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Unable to save credit review");
+                }
+              }}>Save credit review</Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {activityTarget && (
         <Card className="rounded-2xl border-primary/30 shadow-sm">
