@@ -17,7 +17,8 @@
     "check:scope": "node scripts/check-scope-registry.cjs",
     "lint": "eslint . --rule \"prettier/prettier: off\"",
     "format": "prettier --write .",
-    "ci:phase10": "node scripts/phase10-ci.cjs"
+    "ci:phase10": "node scripts/phase10-ci.cjs",
+    "p7:load-plan": "node scripts/p7-load-test.cjs"
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "^1.25.5",

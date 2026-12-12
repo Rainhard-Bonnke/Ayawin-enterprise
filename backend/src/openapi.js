@@ -54,6 +54,24 @@ const openapi = {
     "/settings": { get: { tags: ["Settings"], summary: "System settings" } },
     "/audit": { get: { tags: ["Audit"], summary: "Audit trail" } },
     "/currencies": { get: { tags: ["Currencies"], summary: "Currency master" } },
+    "/platform/production/restore-drills": {
+      get: { tags: ["Production Readiness"], summary: "List restore drills" },
+      post: { tags: ["Production Readiness"], summary: "Record a restore drill" },
+    },
+    "/platform/production/uat-signoffs": {
+      get: { tags: ["Production Readiness"], summary: "List UAT sign-offs" },
+      post: { tags: ["Production Readiness"], summary: "Record a UAT sign-off" },
+    },
+    "/platform/production/load-test-runs": {
+      get: { tags: ["Production Readiness"], summary: "List load test runs" },
+      post: { tags: ["Production Readiness"], summary: "Record a load test run" },
+    },
+    "/platform/privacy/data-subject-requests": {
+      post: { tags: ["Data Protection"], summary: "Record a data-subject request" },
+    },
+    "/platform/privacy/breach-records": {
+      post: { tags: ["Data Protection"], summary: "Record a privacy breach" },
+    },
   },
 };
 

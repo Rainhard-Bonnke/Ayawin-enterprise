@@ -517,6 +517,111 @@ router.get(
   },
 );
 
+router.get("/production/restore-drills", requirePermission("foundation.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_p7_restore_drills WHERE company_id=$1 ORDER BY started_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/production/restore-drills", requirePermission("foundation.edit"), async (req, res) => {
+  const name = String(req.body?.drill_name || "").trim();
+  if (!name) return res.status(400).json({ error: "Restore drill name is required" });
+  const result = await pool.query(
+    `INSERT INTO erp_p7_restore_drills
+     (company_id,drill_name,backup_path,restore_environment,started_at,completed_at,status,
+      restore_duration_seconds,recovery_objectives,evidence_url,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [req.user.company_id,name,req.body?.backup_path||null,req.body?.restore_environment||"staging",
+      req.body?.started_at||new Date().toISOString(),req.body?.completed_at||null,
+      req.body?.status||"planned",req.body?.restore_duration_seconds||null,
+      req.body?.recovery_objectives||null,req.body?.evidence_url||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/production/uat-signoffs", requirePermission("foundation.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_p7_uat_signoffs WHERE company_id=$1 ORDER BY module_code,role_name`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/production/uat-signoffs", requirePermission("foundation.edit"), async (req, res) => {
+  const { module_code, role_name, signer_name } = req.body || {};
+  if (!module_code || !role_name || !signer_name) {
+    return res.status(400).json({ error: "Module, role and signer are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_p7_uat_signoffs
+     (company_id,module_code,role_name,signer_name,signed_at,status,evidence_url,exceptions)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.user.company_id,module_code,role_name,signer_name,
+      req.body.status==="signed"?new Date().toISOString():null,
+      req.body.status||"pending",req.body.evidence_url||null,req.body.exceptions||null],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/production/load-test-runs", requirePermission("foundation.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_p7_load_test_runs WHERE company_id=$1 ORDER BY created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/production/load-test-runs", requirePermission("foundation.edit"), async (req, res) => {
+  const required = ["run_name","scenario"];
+  if (required.some((key) => !String(req.body?.[key] || "").trim())) {
+    return res.status(400).json({ error: "Run name and scenario are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_p7_load_test_runs
+     (company_id,run_name,scenario,virtual_users,duration_seconds,p95_ms,rps,error_rate_percent,status,evidence_url,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [req.user.company_id,req.body.run_name,req.body.scenario,Number(req.body.virtual_users||1),
+      Number(req.body.duration_seconds||1),req.body.p95_ms||null,req.body.rps||null,
+      req.body.error_rate_percent||null,req.body.status||"planned",req.body.evidence_url||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/privacy/data-subject-requests", requirePermission("foundation.edit"), async (req, res) => {
+  const types = ["export","erasure","restriction","correction","objection"];
+  if (!req.body?.subject_reference || !types.includes(String(req.body?.request_type))) {
+    return res.status(400).json({ error:"Subject reference and valid request type are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_p7_data_subject_requests
+     (company_id,subject_type,subject_reference,request_type,status,due_at,response_url,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.user.company_id,req.body.subject_type||"employee",req.body.subject_reference,
+      req.body.request_type,req.body.status||"received",req.body.due_at||null,
+      req.body.response_url||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/privacy/breach-records", requirePermission("foundation.edit"), async (req, res) => {
+  if (!req.body?.incident_no || !req.body?.description || !req.body?.discovered_at) {
+    return res.status(400).json({ error:"Incident number, description and discovery time are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_p7_breach_records
+     (company_id,incident_no,discovered_at,description,affected_data,severity,
+      commissioner_notification_required,commissioner_notified_at,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.user.company_id,req.body.incident_no,req.body.discovered_at,req.body.description,
+      req.body.affected_data||null,req.body.severity||"medium",
+      req.body.commissioner_notification_required||null,req.body.commissioner_notified_at||null,
+      req.body.status||"open",req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
 router.get(
   "/documents/:documentType/:documentId/attachments",
   requirePermission("documents.view"),

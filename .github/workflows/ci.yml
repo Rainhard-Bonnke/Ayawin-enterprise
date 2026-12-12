@@ -84,6 +84,20 @@ jobs:
       - name: Build API Docker image
         run: docker build -t ayawin-api:ci ./backend
 
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Container vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ayawin-api:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
