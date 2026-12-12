@@ -165,6 +165,268 @@ router.get("/reorder-suggestions", requirePermission("inventory.view"), async (r
   }
 });
 
+router.get("/item-barcodes", requirePermission("inventory.view"), async (req, res) => {
+  const itemId = String(req.query.item_id || "");
+  const result = await pool.query(
+    `SELECT * FROM erp_item_barcodes
+     WHERE company_id=$1 AND is_deleted=FALSE
+       AND ($2::uuid IS NULL OR item_id=$2::uuid)
+     ORDER BY is_primary DESC,barcode`,
+    [req.user.company_id, itemId || null],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/item-barcodes", requirePermission("inventory.edit"), async (req, res) => {
+  const barcode = String(req.body?.barcode || "").trim();
+  if (!req.body?.item_id || !barcode) return res.status(400).json({ error: "Item and barcode are required" });
+  try {
+    const result = await pool.query(
+      `INSERT INTO erp_item_barcodes
+       (company_id,item_id,barcode,barcode_type,is_primary,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (company_id,item_id,barcode) DO UPDATE SET barcode_type=EXCLUDED.barcode_type,
+         is_primary=EXCLUDED.is_primary,is_deleted=FALSE
+       RETURNING *`,
+      [req.user.company_id, req.body.item_id, barcode,
+        String(req.body.barcode_type || "ean"), Boolean(req.body.is_primary), req.user.id],
+    );
+    return res.status(201).json(result.rows[0]);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Unable to save barcode" });
+  }
+});
+
+router.post("/item-warehouse-levels", requirePermission("inventory.edit"), async (req, res) => {
+  const minimum = Number(req.body?.minimum_stock || 0);
+  const maximum = req.body?.maximum_stock == null ? null : Number(req.body.maximum_stock);
+  const reorder = Number(req.body?.reorder_point || 0);
+  if (!req.body?.item_id || !req.body?.warehouse_id || !Number.isFinite(minimum) || minimum < 0
+    || !Number.isFinite(reorder) || reorder < 0
+    || (maximum !== null && (!Number.isFinite(maximum) || maximum < minimum))) {
+    return res.status(400).json({ error: "Valid item, warehouse and replenishment levels are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_item_warehouse_levels
+     (company_id,item_id,warehouse_id,minimum_stock,maximum_stock,reorder_point,
+      preferred_vendor_id,supplier_lead_time_days,updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (company_id,item_id,warehouse_id) DO UPDATE SET
+       minimum_stock=EXCLUDED.minimum_stock,maximum_stock=EXCLUDED.maximum_stock,
+       reorder_point=EXCLUDED.reorder_point,preferred_vendor_id=EXCLUDED.preferred_vendor_id,
+       supplier_lead_time_days=EXCLUDED.supplier_lead_time_days,
+       updated_at=NOW(),updated_by=EXCLUDED.updated_by
+     RETURNING *`,
+    [req.user.company_id, req.body.item_id, req.body.warehouse_id, minimum, maximum, reorder,
+      req.body.preferred_vendor_id || null, Number(req.body.supplier_lead_time_days || 0), req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/expiry-dashboard", requirePermission("inventory.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT l.*, i.item_code,i.name AS item_name,w.code AS warehouse_code,w.name AS warehouse_name,
+            (l.expiry_date-CURRENT_DATE)::int AS days_to_expiry,
+            CASE
+              WHEN l.expiry_date<CURRENT_DATE THEN 'expired'
+              WHEN l.expiry_date<=CURRENT_DATE+INTERVAL '30 days' THEN '30_days'
+              WHEN l.expiry_date<=CURRENT_DATE+INTERVAL '60 days' THEN '60_days'
+              WHEN l.expiry_date<=CURRENT_DATE+INTERVAL '90 days' THEN '90_days'
+              ELSE 'healthy'
+            END AS expiry_band
+     FROM erp_inventory_lots l
+     JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+     JOIN erp_warehouses w ON w.id=l.warehouse_id AND w.company_id=l.company_id
+     WHERE l.company_id=$1 AND l.quantity>0
+     ORDER BY l.expiry_date,l.item_id`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/expiry-actions", requirePermission("inventory.create"), async (req, res) => {
+  const actionType = String(req.body?.action_type || "");
+  const quantity = Number(req.body?.quantity);
+  if (!req.body?.lot_id || !["promotion","supplier_return","write_off"].includes(actionType)
+    || !Number.isFinite(quantity) || quantity <= 0) {
+    return res.status(400).json({ error: "Lot, action type and positive quantity are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_expiry_actions
+     (company_id,lot_id,action_type,quantity,promotion_discount_percent,reason,
+      status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.user.company_id, req.body.lot_id, actionType, quantity,
+      req.body.promotion_discount_percent == null ? null : Number(req.body.promotion_discount_percent),
+      req.body.reason || null, actionType === "write_off" ? "pending_approval" : "draft", req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/expiry-actions/:id/approve", requirePermission("inventory.approve"), async (req, res) => {
+  const result = await pool.query(
+    `UPDATE erp_expiry_actions SET status='approved',approved_at=NOW(),approved_by=$3
+     WHERE id=$1 AND company_id=$2 AND status='pending_approval' RETURNING *`,
+    [req.params.id, req.user.company_id, req.user.id],
+  );
+  if (!result.rowCount) return res.status(409).json({ error: "Expiry write-off is not awaiting approval" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/stocktake-plans", requirePermission("inventory.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT p.*,w.code AS warehouse_code,w.name AS warehouse_name,u.full_name AS counter_name
+     FROM erp_stocktake_plans p
+     JOIN erp_warehouses w ON w.id=p.warehouse_id AND w.company_id=p.company_id
+     LEFT JOIN erp_users u ON u.id=p.assigned_counter_id AND u.company_id=p.company_id
+     WHERE p.company_id=$1
+     ORDER BY p.planned_date NULLS LAST,p.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/stocktake-plans", requirePermission("inventory.create"), async (req, res) => {
+  const planType = String(req.body?.plan_type || "full");
+  if (!req.body?.warehouse_id || !["full","cycle","spot"].includes(planType)) {
+    return res.status(400).json({ error: "Warehouse and valid plan type are required" });
+  }
+  const count = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM erp_stocktake_plans WHERE company_id=$1`,
+    [req.user.company_id],
+  );
+  const planNo = `STP-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(5,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_stocktake_plans
+     (company_id,plan_no,warehouse_id,plan_type,abc_class,freeze_option,planned_date,
+      assigned_counter_id,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'scheduled',$9) RETURNING *`,
+    [req.user.company_id, planNo, req.body.warehouse_id, planType,
+      req.body.abc_class || null, Boolean(req.body.freeze_option),
+      req.body.planned_date || null, req.body.assigned_counter_id || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/cost-adjustments", requirePermission("inventory.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_inventory_cost_adjustments
+     WHERE company_id=$1 ORDER BY created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/cost-adjustments", requirePermission("inventory.create"), async (req, res) => {
+  const oldCost = Number(req.body?.old_unit_cost);
+  const newCost = Number(req.body?.new_unit_cost);
+  const quantity = Number(req.body?.quantity);
+  if (!req.body?.warehouse_id || !req.body?.item_id || !String(req.body?.reason || "").trim()
+    || !Number.isFinite(oldCost) || oldCost < 0 || !Number.isFinite(newCost) || newCost < 0
+    || !Number.isFinite(quantity) || quantity < 0) {
+    return res.status(400).json({ error: "Valid item, warehouse, quantity, costs and reason are required" });
+  }
+  const count = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM erp_inventory_cost_adjustments WHERE company_id=$1`,
+    [req.user.company_id],
+  );
+  const adjustmentNo = `ICA-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(5,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_inventory_cost_adjustments
+     (company_id,adjustment_no,warehouse_id,item_id,old_unit_cost,new_unit_cost,
+      quantity,reason,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending_approval',$9) RETURNING *`,
+    [req.user.company_id, adjustmentNo, req.body.warehouse_id, req.body.item_id,
+      oldCost, newCost, quantity, String(req.body.reason).trim(), req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/cost-adjustments/:id/approve", requirePermission("inventory.approve"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.company_id',$1,true)", [String(req.user.company_id)]);
+    const adjustment = await client.query(
+      `SELECT * FROM erp_inventory_cost_adjustments
+       WHERE id=$1 AND company_id=$2 AND status='pending_approval' FOR UPDATE`,
+      [req.params.id, req.user.company_id],
+    );
+    if (!adjustment.rowCount) throw new Error("Cost adjustment is not awaiting approval");
+    const row = adjustment.rows[0];
+    await client.query(
+      `UPDATE erp_inventory_lot_layers SET unit_cost=$3
+       WHERE company_id=$1 AND quantity_remaining>0
+         AND id IN (
+           SELECT ll.id FROM erp_inventory_lot_layers ll
+           JOIN erp_inventory_lots l ON l.id=ll.lot_id
+           WHERE l.company_id=$1 AND l.warehouse_id=$2 AND l.item_id=$4
+         )`,
+      [req.user.company_id, row.warehouse_id, row.new_unit_cost, row.item_id],
+    );
+    await client.query(
+      `UPDATE erp_stock_on_hand SET avg_unit_cost=$3,last_movement_at=NOW(),updated_at=NOW()
+       WHERE company_id=$1 AND warehouse_id=$2 AND item_id=$4 AND is_deleted=FALSE`,
+      [req.user.company_id, row.warehouse_id, row.new_unit_cost, row.item_id],
+    );
+    await client.query(
+      `UPDATE erp_inventory_cost_adjustments SET status='approved',approved_at=NOW(),approved_by=$3
+       WHERE id=$1 AND company_id=$2`,
+      [req.params.id, req.user.company_id, req.user.id],
+    );
+    await client.query("COMMIT");
+    const approved = await pool.query(
+      `SELECT * FROM erp_inventory_cost_adjustments WHERE id=$1 AND company_id=$2`,
+      [req.params.id, req.user.company_id],
+    );
+    return res.json(approved.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally { client.release(); }
+});
+
+router.get("/reports", requirePermission("inventory.view"), async (req, res) => {
+  const [stock, transit, lots, movements, valuations] = await Promise.all([
+    pool.query(
+      `SELECT i.item_code,i.name,w.code AS warehouse_code,w.name AS warehouse_name,
+              COALESCE(s.quantity,0) AS quantity,COALESCE(s.avg_unit_cost,0) AS avg_unit_cost,
+              COALESCE(s.quantity*s.avg_unit_cost,0) AS stock_value
+       FROM erp_stock_on_hand s
+       JOIN erp_items i ON i.id=s.item_id AND i.company_id=s.company_id
+       JOIN erp_warehouses w ON w.id=s.warehouse_id AND w.company_id=s.company_id
+       WHERE s.company_id=$1 AND s.is_deleted=FALSE`,
+      [req.user.company_id],
+    ),
+    pool.query(
+      `SELECT * FROM erp_stock_transfers
+       WHERE company_id=$1 AND status IN ('in_transit','partially_received')`,
+      [req.user.company_id],
+    ),
+    pool.query(
+      `SELECT l.*,i.item_code,i.name AS item_name
+       FROM erp_inventory_lots l JOIN erp_items i ON i.id=l.item_id
+       WHERE l.company_id=$1 ORDER BY l.expiry_date`,
+      [req.user.company_id],
+    ),
+    pool.query(
+      `SELECT reference_type,movement_type,COUNT(*)::int AS movement_count,
+              COALESCE(SUM(quantity),0) AS quantity
+       FROM erp_stock_ledger WHERE company_id=$1
+       GROUP BY reference_type,movement_type ORDER BY movement_count DESC`,
+      [req.user.company_id],
+    ),
+    inventory.getValuationReconciliation(req.user.company_id, String(req.query.as_of || new Date().toISOString().slice(0,10))),
+  ]);
+  return res.json({
+    stock_on_hand: stock.rows,
+    in_transit: transit.rows,
+    lots: lots.rows,
+    movements: movements.rows,
+    valuation: valuations,
+  });
+});
+
 router.get("/analysis", requirePermission("inventory.view"), async (req, res) => {
   const days = Math.min(Math.max(Number(req.query.days) || 30, 7), 365);
   const warehouseId = String(req.query.warehouse_id || "");

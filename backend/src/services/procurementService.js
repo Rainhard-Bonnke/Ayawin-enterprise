@@ -49,10 +49,10 @@ async function createPurchaseRequisition({ companyId, userId, branchId, vendorId
     const requisitionNo = await nextDocNo(client, companyId, "erp_purchase_requisitions", "requisition_no", "PR");
     const header = await client.query(
       `INSERT INTO erp_purchase_requisitions (
-         company_id, branch_id, requester_id, requisition_no, required_date, status, notes, created_by
-       ) VALUES ($1, $2, $3, $4, $5, 'submitted', $6, $7)
+         company_id, branch_id, requester_id, requisition_no, required_date, status, notes, vendor_id, created_by
+       ) VALUES ($1, $2, $3, $4, $5, 'submitted', $6, $7, $8)
        RETURNING *`,
-      [companyId, branchId || null, userId, requisitionNo, requiredDate || null, notes || null, userId],
+      [companyId, branchId || null, userId, requisitionNo, requiredDate || null, notes || null, vendorId, userId],
     );
     let lineNo = 1;
     for (const line of lines) {

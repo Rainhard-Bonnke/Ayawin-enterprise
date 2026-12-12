@@ -91,6 +91,13 @@ test("posted stock adjustments update stock and inventory GL by the same value",
   assert.ok(reviewer.rowCount, "the test company needs a second user for adjustment approval");
   const before = await inventory.getValuationReconciliation(ctx.companyId, new Date().toISOString().slice(0, 10));
   const batchNo = `E2E-ADJ-${Date.now()}`;
+  const approval = require("../../src/services/approvalWorkflowService");
+  await approval.ensureApprovalWorkflow({
+    companyId: ctx.companyId,
+    documentType: "inventory.stock_adjustment",
+    name: "P4 stock adjustment approval",
+    steps: [{ stepOrder: 1, approverType: "user", approverId: reviewer.rows[0].id, minAmount: 0 }],
+  });
   const adjustment = await stockAdjustments.create({
     companyId: ctx.companyId,
     user: { id: ctx.userId },
@@ -99,6 +106,17 @@ test("posted stock adjustments update stock and inventory GL by the same value",
     lines: [{ item_id: itemId, physical_quantity: Number(stock.rows[0].quantity) + 1,
       unit_cost: Number(stock.rows[0].avg_unit_cost), batch_no: batchNo, expiry_date: "2099-12-31" }],
   });
+  const approvalRequest = await approval.getApprovalRequestForDocument({
+    companyId: ctx.companyId,
+    documentType: "inventory.stock_adjustment",
+    documentId: String(adjustment.id),
+  });
+  await approval.applyApprovalActionById(
+    approvalRequest.id,
+    "approve",
+    { id: reviewer.rows[0].id, role: "Finance Manager" },
+    { companyId: ctx.companyId, comment: "P4 stock adjustment approval" },
+  );
   await stockAdjustments.post({ companyId: ctx.companyId, id: adjustment.id,
     user: { id: reviewer.rows[0].id }, note: "Reconciliation regression fixture" });
   const after = await inventory.getValuationReconciliation(ctx.companyId, new Date().toISOString().slice(0, 10));

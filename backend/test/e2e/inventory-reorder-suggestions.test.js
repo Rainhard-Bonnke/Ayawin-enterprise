@@ -41,7 +41,19 @@ test("reorder suggestion nets open PO supply and creates supplier-linked requisi
     warehouseId: warehouse.rows[0].id,
     lines: [{ item_id: itemId, quantity: 2, unit_cost: 40 }],
   });
-  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.userId, poId: openOrder.id });
+  const approvalRequest = await (require("../../src/services/approvalWorkflowService"))
+    .getApprovalRequestForDocument({
+      companyId: context.companyId,
+      documentType: "procurement.po_approval",
+      documentId: String(openOrder.id),
+    });
+  await (require("../../src/services/approvalWorkflowService")).applyApprovalActionById(
+    approvalRequest.id,
+    "approve",
+    { id: context.reviewerId, role: "Procurement Officer" },
+    { companyId: context.companyId },
+  );
+  await procurement.approvePurchaseOrder({ companyId: context.companyId, userId: context.reviewerId, poId: openOrder.id });
 
   const suggestions = await inventory.getReorderSuggestions(context.companyId, 1000);
   const suggestion = suggestions.find((row) => row.item_id === itemId && row.warehouse_id === warehouse.rows[0].id);
