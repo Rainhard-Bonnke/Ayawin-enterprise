@@ -69,23 +69,45 @@ router.get("/sales-performance", requirePermission("reports.view"), async (req, 
       periodEnd: req.query.period_end,
       salesRepId: req.query.sales_rep_id || null,
     });
-
-    router.get("/sales-analytics", requirePermission("reports.view"), async (req, res) => {
-      try {
-        const data = await reporting.getSalesAnalytics(req.user.company_id, {
-          period_start: req.query.period_start,
-          period_end: req.query.period_end,
-          dimension: req.query.dimension,
-        });
-        return res.json(data);
-      } catch (error) {
-        return res.status(400).json({ error: error.message });
-      }
-    });
     return res.json({ period_start: req.query.period_start, period_end: req.query.period_end, rows });
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
+});
+
+router.get("/sales-analytics", requirePermission("reports.view"), async (req, res) => {
+  try {
+    const data = await reporting.getSalesAnalytics(req.user.company_id, {
+      period_start: req.query.period_start,
+      period_end: req.query.period_end,
+      dimension: req.query.dimension,
+    });
+    return res.json(data);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.get("/financial-statements", requirePermission("reports.view"), async (req, res) => {
+  const periodId = String(req.query.fiscal_period_id || "");
+  if (!periodId) return res.status(400).json({ error: "fiscal_period_id is required" });
+  const period = await pool.query(
+    `SELECT id,name,start_date,end_date FROM erp_fiscal_periods
+     WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE`,
+    [periodId, req.user.company_id],
+  );
+  if (!period.rowCount) return res.status(404).json({ error: "Fiscal period not found" });
+  const snapshot = await pool.query(
+    `SELECT * FROM erp_financial_report_snapshots
+     WHERE company_id=$1 AND fiscal_period_id=$2
+     ORDER BY created_at DESC LIMIT 1`,
+    [req.user.company_id, periodId],
+  );
+  return res.json({
+    period: period.rows[0],
+    framework: req.query.framework || "IFRS_FOR_SMES",
+    snapshot: snapshot.rows[0] || null,
+  });
 });
 
 router.get("/dashboard/summary", requirePermission("reports.view"), async (req, res) => {

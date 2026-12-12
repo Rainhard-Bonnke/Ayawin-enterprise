@@ -24,6 +24,186 @@ router.get("/bank-accounts", requirePermission("finance.view"), async (req, res)
   }
 });
 
+router.get("/recurring-journals", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_recurring_journals WHERE company_id=$1 ORDER BY created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/recurring-journals", requirePermission("finance.create"), async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const cronExpression = String(req.body?.cron_expression || "").trim();
+  if (!name || !cronExpression) return res.status(400).json({ error: "Name and cron expression are required" });
+  const result = await pool.query(
+    `INSERT INTO erp_recurring_journals
+     (company_id,name,cron_expression,journal_template,auto_reverse,status,next_run_at,created_by)
+     VALUES ($1,$2,$3,$4::jsonb,$5,'draft',$6,$7) RETURNING *`,
+    [req.user.company_id, name, cronExpression, JSON.stringify(req.body?.journal_template || {}),
+      Boolean(req.body?.auto_reverse), req.body?.next_run_at || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/posting-rules", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT r.*,d.account_code AS debit_code,c.account_code AS credit_code
+     FROM erp_posting_rules r
+     LEFT JOIN erp_chart_of_accounts d ON d.id=r.debit_account_id AND d.company_id=r.company_id
+     LEFT JOIN erp_chart_of_accounts c ON c.id=r.credit_account_id AND c.company_id=r.company_id
+     WHERE r.company_id=$1 ORDER BY r.event_code,r.rule_version`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/posting-rules", requirePermission("foundation.edit"), async (req, res) => {
+  const eventCode = String(req.body?.event_code || "").trim();
+  if (!eventCode) return res.status(400).json({ error: "Event code is required" });
+  const result = await pool.query(
+    `INSERT INTO erp_posting_rules
+     (company_id,event_code,debit_account_id,credit_account_id,branch_dimension,
+      cost_centre_dimension,status,created_by,updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'pending_approval',$7,$7)
+     ON CONFLICT (company_id,event_code,rule_version) DO UPDATE SET
+       debit_account_id=EXCLUDED.debit_account_id,credit_account_id=EXCLUDED.credit_account_id,
+       branch_dimension=EXCLUDED.branch_dimension,cost_centre_dimension=EXCLUDED.cost_centre_dimension,
+       status='pending_approval',rule_version=erp_posting_rules.rule_version+1,
+       updated_at=NOW(),updated_by=EXCLUDED.updated_by
+     RETURNING *`,
+    [req.user.company_id, eventCode, req.body?.debit_account_id || null,
+      req.body?.credit_account_id || null, req.body?.branch_dimension !== false,
+      req.body?.cost_centre_dimension !== false, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/cheques", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_cheque_register WHERE company_id=$1 ORDER BY cheque_date DESC,created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/cheques", requirePermission("finance.create"), async (req, res) => {
+  const chequeNo = String(req.body?.cheque_no || "").trim();
+  const chequeDate = String(req.body?.cheque_date || "").slice(0,10);
+  const amount = Number(req.body?.amount);
+  if (!chequeNo || !/^\d{4}-\d{2}-\d{2}$/.test(chequeDate) || !Number.isFinite(amount) || amount < 0) {
+    return res.status(400).json({ error: "Valid cheque number, date and amount are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_cheque_register
+     (company_id,bank_account_id,cheque_no,cheque_date,post_dated_date,counterparty_type,
+      counterparty_name,amount,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.user.company_id, req.body?.bank_account_id || null, chequeNo, chequeDate,
+      req.body?.post_dated_date || null, req.body?.counterparty_type || "issued",
+      req.body?.counterparty_name || null, amount,
+      req.body?.post_dated_date ? "post_dated" : "issued", req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/cheques/:id/status", requirePermission("finance.approve"), async (req, res) => {
+  const status = String(req.body?.status || "");
+  if (!["issued","received","cleared","bounced","cancelled","post_dated"].includes(status)) {
+    return res.status(400).json({ error: "Unsupported cheque status" });
+  }
+  const result = await pool.query(
+    `UPDATE erp_cheque_register SET status=$3
+     WHERE id=$1 AND company_id=$2 RETURNING *`,
+    [req.params.id, req.user.company_id, status],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Cheque not found" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/budget-versions", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_budget_versions WHERE company_id=$1 ORDER BY period_start DESC,created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/budget-versions", requirePermission("finance.create"), async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const periodStart = String(req.body?.period_start || "").slice(0,10);
+  const periodEnd = String(req.body?.period_end || "").slice(0,10);
+  if (!name || periodEnd < periodStart) return res.status(400).json({ error: "Name and valid period are required" });
+  const count = await pool.query(`SELECT COUNT(*)::int AS count FROM erp_budget_versions WHERE company_id=$1`, [req.user.company_id]);
+  const versionNo = `BV-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(4,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_budget_versions
+     (company_id,version_no,name,period_start,period_end,control_policy,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'draft',$7) RETURNING *`,
+    [req.user.company_id,versionNo,name,periodStart,periodEnd,
+      req.body?.control_policy || "warn",req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/tax-calendar", requirePermission("finance.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_tax_calendar_entries WHERE company_id=$1 ORDER BY due_date`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/tax-calendar", requirePermission("finance.create"), async (req, res) => {
+  const taxType = String(req.body?.tax_type || "").trim();
+  const title = String(req.body?.title || "").trim();
+  const dueDate = String(req.body?.due_date || "").slice(0,10);
+  if (!taxType || !title || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    return res.status(400).json({ error: "Tax type, title and valid due date are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_tax_calendar_entries
+     (company_id,tax_type,title,due_date,period_start,period_end,status,reminder_days,reference_no,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.user.company_id,taxType,title,dueDate,req.body?.period_start||null,req.body?.period_end||null,
+      req.body?.status||"pending",Number(req.body?.reminder_days||7),req.body?.reference_no||null,req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/compliance/sod-conflicts", requirePermission("foundation.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_sod_conflicts WHERE company_id=$1 ORDER BY detected_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.get("/compliance/access-reviews", requirePermission("foundation.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT * FROM erp_access_review_snapshots WHERE company_id=$1 ORDER BY review_period_end DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/compliance/access-reviews", requirePermission("foundation.edit"), async (req, res) => {
+  const snapshot = await pool.query(
+    `SELECT id,username,full_name,status,role_id FROM erp_users
+     WHERE company_id=$1 AND is_deleted=FALSE ORDER BY username`,
+    [req.user.company_id],
+  );
+  const result = await pool.query(
+    `INSERT INTO erp_access_review_snapshots
+     (company_id,review_period_start,review_period_end,snapshot,status,created_by)
+     VALUES ($1,$2,$3,$4::jsonb,'draft',$5) RETURNING *`,
+    [req.user.company_id,req.body?.review_period_start||new Date().toISOString().slice(0,10),
+      req.body?.review_period_end||new Date().toISOString().slice(0,10),
+      JSON.stringify({ users: snapshot.rows }),req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
 router.post("/bank-accounts", requirePermission("finance.create"), async (req, res) => {
   try {
     const account = await cashBankAccountService.createBankAccount({
@@ -213,6 +393,12 @@ router.post(
         userId: req.user.id,
         reason: req.body?.reason,
       });
+      await pool.query(
+        `INSERT INTO erp_period_lock_logs
+         (company_id,fiscal_period_id,lock_level,reason,action_user_id)
+         VALUES ($1,$2,'reopened',$3,$4)`,
+        [req.user.company_id,req.params.id,String(req.body?.reason||"Reopened").slice(0,1000),req.user.id],
+      );
       return res.status(period.approval_status === "pending" ? 202 : 200).json(period);
     } catch (error) {
       return res.status(400).json({ error: error.message });
@@ -375,6 +561,13 @@ router.post("/fiscal-periods/:id/close", requirePermission("finance.approve"), a
       userId: req.user.id,
       reason: req.body?.reason,
     });
+    await pool.query(
+      `INSERT INTO erp_period_lock_logs
+       (company_id,fiscal_period_id,lock_level,reason,action_user_id)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [req.user.company_id,req.params.id,req.body?.lock_level==="soft_close"?"soft_close":"hard_close",
+        req.body?.reason||null,req.user.id],
+    );
     return res.json(result);
   } catch (error) {
     const status = error.code === "FINANCE_CLOSE_BLOCKED" ? 409 : 400;

@@ -2311,6 +2311,22 @@ export const v1Api = {
         etims_status: Record<string, unknown>[];
       }>(`/reports/sales-analytics?${params}`, { signal }, token);
     },
+    financialStatements: (
+      token: string,
+      fiscalPeriodId: string,
+      framework = "IFRS_FOR_SMES",
+      signal?: AbortSignal,
+    ) => {
+      const params = new URLSearchParams({
+        fiscal_period_id: fiscalPeriodId,
+        framework,
+      });
+      return apiV1Fetch<Record<string, unknown>>(
+        `/reports/financial-statements?${params}`,
+        { signal },
+        token,
+      );
+    },
   },
   tax: {
     summary: (token: string, signal?: AbortSignal) =>
