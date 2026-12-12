@@ -109,8 +109,13 @@ export function useSalesWorkflow() {
     invalidate: invalidateSales,
   });
   const cancelOrderMutation = useAction({
-    mutationFn: ({ token, id }: { token: string; id: string }) =>
-      v1Api.sales.cancelOrder(token, id),
+    mutationFn: ({ token, id, reason }: { token: string; id: string; reason: string }) =>
+      v1Api.sales.cancelOrder(token, id, reason),
+    invalidate: invalidateSales,
+  });
+  const amendOrderMutation = useAction({
+    mutationFn: ({ token, id, payload }: { token: string; id: string; payload: Record<string, unknown> }) =>
+      v1Api.sales.amendOrder(token, id, payload),
     invalidate: invalidateSales,
   });
   const dispatchOrderMutation = useAction({
@@ -157,7 +162,10 @@ export function useSalesWorkflow() {
       createOrderMutation.mutateAsync({ token, payload }),
     confirmSalesOrder: (token: string, id: string) =>
       confirmOrderMutation.mutateAsync({ token, id }),
-    cancelSalesOrder: (token: string, id: string) => cancelOrderMutation.mutateAsync({ token, id }),
+    cancelSalesOrder: (token: string, id: string, reason: string) =>
+      cancelOrderMutation.mutateAsync({ token, id, reason }),
+    amendSalesOrder: (token: string, id: string, payload: Record<string, unknown>) =>
+      amendOrderMutation.mutateAsync({ token, id, payload }),
     createSalesPickList: (token: string, id: string) =>
       createPickListMutation.mutateAsync({ token, id }),
     confirmSalesPickList: (

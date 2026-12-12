@@ -1348,7 +1348,86 @@ async function recordDeliveryProof({
   }
 }
 
-async function cancelSalesOrder({ companyId, userId, orderId }) {
+async function amendSalesOrder({ companyId, userId, orderId, reason = null, requiredDate = null, notes = null, lines = null }) {
+  const amendmentReason = String(reason || "").trim();
+  if (!amendmentReason) throw new Error("An amendment reason is required");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const order = await client.query(
+      `SELECT * FROM erp_sales_orders
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE AND status IN ('draft','confirmed','partial')
+       FOR UPDATE`,
+      [orderId, companyId],
+    );
+    if (!order.rowCount) throw new Error("Only draft, confirmed or partially delivered sales orders can be amended");
+    const existingLines = await client.query(
+      `SELECT * FROM erp_sales_order_lines
+       WHERE sales_order_id=$1 AND company_id=$2 AND is_deleted=FALSE ORDER BY line_no`,
+      [orderId, companyId],
+    );
+    await client.query(
+      `INSERT INTO erp_sales_order_amendments
+       (company_id,sales_order_id,version_no,reason,snapshot,created_by)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6)`,
+      [companyId, orderId, Number(order.rows[0].version_no || 1) + 1, amendmentReason,
+        JSON.stringify({ header: order.rows[0], lines: existingLines.rows }), userId],
+    );
+    await client.query(
+      `UPDATE erp_sales_orders SET required_date=COALESCE($3::date,required_date),
+           notes=COALESCE($4,notes),version_no=version_no+1,updated_by=$5,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2`,
+      [orderId, companyId, requiredDate || null, notes, userId],
+    );
+    if (Array.isArray(lines)) {
+      for (const line of lines) {
+        if (!line?.item_id || Number(line.quantity) <= 0 || Number(line.unit_price) < 0) {
+          throw new Error("Every amendment line requires an item, positive quantity and non-negative unit price");
+        }
+        const existing = existingLines.rows.find((row) => String(row.item_id) === String(line.item_id));
+        if (!existing) {
+          throw new Error("New amendment lines are not supported; amend existing order lines only");
+        }
+        const quantity = Number(line.quantity);
+        const unitPrice = Number(line.unit_price);
+        const lineTotal = roundMoney(quantity * unitPrice);
+        await client.query(
+          `UPDATE erp_sales_order_lines SET quantity=$3,unit_price=$4,line_total=$5,
+               discount_percent=$6,updated_by=$7,updated_at=NOW()
+           WHERE id=$1 AND company_id=$2`,
+          [existing.id, companyId, quantity, unitPrice, lineTotal,
+            Number(line.discount_percent || 0), userId],
+        );
+        const outstanding = Math.max(0, quantity - Number(existing.qty_delivered || 0));
+        if (outstanding > 0) {
+          await client.query(
+            `INSERT INTO erp_sales_backorders
+               (company_id,sales_order_id,sales_order_line_id,item_id,quantity,status)
+             VALUES ($1,$2,$3,$4,$5,'open')
+             ON CONFLICT (company_id,sales_order_line_id) DO UPDATE SET quantity=EXCLUDED.quantity,status='open'`,
+            [companyId, orderId, existing.id, existing.item_id, outstanding],
+          );
+        } else {
+          await client.query(
+            "UPDATE erp_sales_backorders SET status='fulfilled',fulfilled_at=NOW() WHERE company_id=$1 AND sales_order_line_id=$2",
+            [companyId, existing.id],
+          );
+        }
+      }
+    }
+    await client.query("COMMIT");
+    return { ok: true, order_id: orderId, version_no: Number(order.rows[0].version_no || 1) + 1 };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function cancelSalesOrder({ companyId, userId, orderId, reason = null }) {
+  const cancelReason = String(reason || "").trim();
+  if (!cancelReason) throw new Error("A cancellation reason is required");
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -1380,9 +1459,10 @@ async function cancelSalesOrder({ companyId, userId, orderId }) {
       [orderId, companyId],
     );
     await client.query(
-      `UPDATE erp_sales_orders SET status = 'cancelled', updated_by = $3, updated_at = NOW()
+      `UPDATE erp_sales_orders SET status = 'cancelled', cancel_reason=$3, cancelled_at=NOW(), cancelled_by=$4,
+           version_no=version_no+1, updated_by=$4, updated_at=NOW()
        WHERE id = $1 AND company_id = $2`,
-      [orderId, companyId, userId],
+      [orderId, companyId, cancelReason, userId],
     );
     await client.query("COMMIT");
     return { ok: true, order_id: orderId, status: "cancelled" };
@@ -2108,6 +2188,7 @@ module.exports = {
   getSalesPickList,
   recordSalesPicks,
   cancelSalesOrder,
+  amendSalesOrder,
   postDeliveryNote,
   createAndPostDelivery,
   createCustomerInvoice,

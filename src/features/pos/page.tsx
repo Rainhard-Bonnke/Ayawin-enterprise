@@ -200,7 +200,7 @@ export function PosPage() {
       });
       const saleTotal = order.total;
       if (paymentMethod === "cash" && received < saleTotal) {
-        await cancelSalesOrder(token, order.internal_id);
+        await cancelSalesOrder(token, order.internal_id, "Cash tender below recalculated sale total");
         throw new Error(
           "The ERP recalculated tax and cash received is below the sale total. The draft order was cancelled; review the amount and try again.",
         );

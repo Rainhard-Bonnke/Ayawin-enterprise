@@ -8,8 +8,8 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 |---|---|---|---|
 | Sales | POS | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
 | Sales | Customer Relationship Management | Built | [P2.1 CRM migration](../backend/migrations/153_p2_crm_completion.sql), [CRM API](../backend/src/routes/v1/crm.js), [CRM service](../backend/src/services/crmSalesService.js), [CRM browser journey](../e2e/crm-workflow.spec.ts), and [P2.1 completion tests](../backend/test/p2-crm-completion.test.js); lead/quote/customer-360/complaint/visit workflows were executed against the migrated API and browser. |
-| Sales | Sales Orders | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
-| Sales | Invoicing | Partial | [Registry and route assertions](../src/config/modules.test.ts); document generation returns 501 until a real loader is registered. |
+| Sales | Sales Orders | Built | [P2.2 order migration](../backend/migrations/154_p2_sales_order_versioning.sql), [amend/cancel routes](../backend/src/routes/v1/sales.js), [sales order browser journey](../e2e/sales-order.spec.ts), and [P2.2 tests](../backend/test/p2-sales-invoicing.test.js); live API amendment and cancellation evidence passed. |
+| Sales | Invoicing | Built | [P2.2 debit-note migration](../backend/migrations/155_p2_sales_documents.sql), [debit-note and invoice routes](../backend/src/routes/v1/sales.js), [invoice browser journey](../e2e/invoices-detail.spec.ts), [document engine](../backend/src/services/documentEngine.js), and P2.2 eTIMS pending-banner implementation; live debit-note GL posting passed. |
 | Sales | Delivery Management | Partial | [Registry and legacy-route assertions](../src/config/modules.test.ts); full delivery workflow not verified. |
 | Sales | Sales Returns | Partial | [Registry and route assertions](../src/config/modules.test.ts); full return workflow not verified. |
 | Sales | Receivables | Partial | [Canonical registry entry](../src/config/modules.ts); full collections workflow not verified. |
@@ -83,5 +83,6 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 - P1.7 is Built: import templates/dry-run/job records/row reports and rollback actions, opening-balance journal import, persisted notifications, unread count and notification preference APIs are implemented.
 - P1.5 is Built: branch/cost-centre/department journal dimensions, dimension balance rebuild, branch-filtered trial balance and live posting integration are implemented and unit/E2E verified.
 - P2.1 CRM is Built: migration 153 adds CRM revisions, customer visit reports and complaint audit fields; lead conversion, quotation lifecycle, complaints, customer 360 and visit reports are covered by unit/API/browser evidence.
+- P2.2 Sales Orders and Invoicing is Built: migrations 154–155 add versioned order amendments/backorders and debit-note records; amendment/cancellation APIs, debit-note GL posting, browser journeys and eTIMS pending banner evidence pass.
 - Clean-database sales end-to-end verification is currently blocked by migration `098_delivery_proof_attachments.sql` having a recorded checksum that differs from the shipped file. The migration history was not edited or bypassed.
 - Production deployment remains gated. The production company code has not been confirmed.

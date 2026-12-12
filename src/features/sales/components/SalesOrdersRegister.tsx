@@ -31,12 +31,13 @@ type SalesOrdersRegisterProps = {
   onSelect: (order: BackendSalesOrder) => void;
   onProcess: (order: BackendSalesOrder) => void;
   onCancel: (order: BackendSalesOrder) => void;
+  onAmend?: (order: BackendSalesOrder) => void;
 };
 
 export function SalesOrdersRegister({
   rows, pageRows, query, status, sort, loading, canApproveOrder, canPostDelivery = false,
   canCreateInvoice = false, processingOrderId, page, totalPages, totalItems, pageSize,
-  onQueryChange, onStatusChange, onSortChange, onExport, onPageChange, onSelect, onProcess, onCancel,
+  onQueryChange, onStatusChange, onSortChange, onExport, onPageChange, onSelect, onProcess, onCancel, onAmend,
 }: SalesOrdersRegisterProps) {
   return (
     <>
@@ -72,6 +73,10 @@ export function SalesOrdersRegister({
               <TableCell className="text-right"><div className="flex justify-end gap-2">
                 {(((order.status === "Draft" && canApproveOrder) || ((order.status === "Confirmed" || order.status === "Partial") && canPostDelivery) || (order.status === "Delivered" && canCreateInvoice)) && order.internal_id) && <Button size="sm" variant="secondary" disabled={processingOrderId === order.id} onClick={(event) => { event.stopPropagation(); onProcess(order); }}>{processingOrderId === order.id ? "Working…" : order.status === "Draft" ? "Confirm order" : order.status === "Delivered" ? "Create invoice" : "Prepare pick list"}</Button>}
                 {["Draft", "Confirmed", "Partial"].includes(order.status) && order.internal_id && <Button size="sm" variant="ghost" disabled={processingOrderId === order.id} onClick={(event) => { event.stopPropagation(); onCancel(order); }}>Cancel</Button>}
+                {["Draft", "Confirmed", "Partial"].includes(order.status) && order.internal_id && onAmend && (
+                  <Button size="sm" variant="ghost" disabled={processingOrderId === order.id}
+                    onClick={(event) => { event.stopPropagation(); onAmend(order); }}>Amend</Button>
+                )}
               </div></TableCell>
             </TableRow>
           )) : <TableRow><TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">No orders yet. Create a sales order to see it here.</TableCell></TableRow>}

@@ -17,6 +17,9 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "payment_voucher",
   "quotation",
   "customer_visit_report",
+  "sales_order_confirmation",
+  "proforma_invoice",
+  "debit_note",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -433,6 +436,49 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     title = "Customer Visit Report"; number = header.visit_no;
     issuedAt = String(header.visited_at || new Date()).slice(0, 10);
     preparedBy = header.visited_name || "Sales Representative";
+  } else if (documentType === "sales_order_confirmation" || documentType === "proforma_invoice") {
+    const order = await db.query(
+      `SELECT so.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_sales_orders so JOIN erp_customers c ON c.id=so.customer_id AND c.company_id=so.company_id
+       WHERE so.id=$1 AND so.company_id=$2 AND so.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    header = order.rows[0];
+    if (!header) throw new Error("Sales order was not found");
+    const orderLines = await db.query(
+      `SELECT l.quantity,l.unit_price,l.line_total,i.name AS item_name,i.item_code
+       FROM erp_sales_order_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.sales_order_id=$1 AND l.company_id=$2 AND l.is_deleted=FALSE ORDER BY l.line_no`,
+      [documentId, companyId],
+    );
+    lines = orderLines.rows.map((line) => ({
+      description: `${line.item_code || ""} ${line.item_name}`.trim(),
+      quantity: Number(line.quantity),
+      unitPrice: Number(line.unit_price),
+      amount: Number(line.line_total),
+    }));
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.subtotal || 0), tax: Number(header.tax_amount || 0), total: Number(header.total_amount || 0) };
+    title = documentType === "proforma_invoice" ? "Proforma Invoice" : "Sales Order Confirmation";
+    number = header.order_no; issuedAt = header.order_date;
+  } else if (documentType === "debit_note") {
+    const debit = await db.query(
+      `SELECT d.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_sales_debit_notes d JOIN erp_customers c ON c.id=d.customer_id AND c.company_id=d.company_id
+       WHERE d.id=$1 AND d.company_id=$2 AND d.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    header = debit.rows[0];
+    if (!header) throw new Error("Debit note was not found");
+    lines = [{
+      description: header.reason,
+      quantity: 1,
+      unitPrice: Number(header.total_amount),
+      amount: Number(header.total_amount),
+    }];
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.subtotal || 0), tax: Number(header.tax_amount || 0), total: Number(header.total_amount || 0) };
+    title = "Debit Note"; number = header.debit_note_no; issuedAt = header.debit_date;
   } else if (documentType === "purchase_order") {
     const po = await db.query(
       `SELECT po.*, v.name AS party_name, v.email AS party_email, v.phone AS party_phone

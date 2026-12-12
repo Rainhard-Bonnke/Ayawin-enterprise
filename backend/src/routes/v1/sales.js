@@ -17,6 +17,8 @@ const {
   isFinalEtimsInvoice,
 } = require("../../services/documentVerificationService");
 const { logAudit } = require("../../services/auditService");
+const gl = require("../../services/glPostingService");
+const { ACCOUNT_CODES } = require("../../services/accountCodes");
 
 const router = express.Router();
 const AYAWIN_PDF_LOGO = path.resolve(__dirname, "../../../../public/ayawin-wordmark.png");
@@ -224,6 +226,24 @@ router.post("/orders/:id/cancel", requireSalesApprovalOrOwnPosOrder, async (req,
       companyId: req.user.company_id,
       userId: req.user.id,
       orderId: req.params.id,
+      reason: req.body?.reason,
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/orders/:id/amend", requireSalesApprovalOrOwnPosOrder, async (req, res) => {
+  try {
+    const result = await sales.amendSalesOrder({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      orderId: req.params.id,
+      reason: req.body?.reason,
+      requiredDate: req.body?.required_date,
+      notes: req.body?.notes,
+      lines: req.body?.lines,
     });
     return res.json(result);
   } catch (err) {
@@ -548,6 +568,116 @@ router.get("/invoices", requirePermission("sales.view"), async (req, res) => {
     [req.user.company_id, limit],
   );
   return res.json(result.rows);
+});
+
+router.get("/debit-notes", requirePermission("sales.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT d.*, c.name AS customer_name, i.invoice_no
+     FROM erp_sales_debit_notes d
+     JOIN erp_customers c ON c.id=d.customer_id AND c.company_id=d.company_id
+     LEFT JOIN erp_customer_invoices i ON i.id=d.invoice_id AND i.company_id=d.company_id
+     WHERE d.company_id=$1 AND d.is_deleted=FALSE
+     ORDER BY d.debit_date DESC,d.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/debit-notes", requirePermission("sales.invoice.create"), async (req, res) => {
+  const reason = String(req.body?.reason || "").trim();
+  const amount = Number(req.body?.amount || 0);
+  if (!reason || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: "Reason and positive debit amount are required" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const invoiceId = req.body?.invoice_id || null;
+    let customerId = req.body?.customer_id || null;
+    if (invoiceId) {
+      const invoice = await client.query(
+        "SELECT customer_id FROM erp_customer_invoices WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+        [invoiceId, req.user.company_id],
+      );
+      if (!invoice.rowCount) throw new Error("Invoice not found");
+      customerId = invoice.rows[0].customer_id;
+    }
+    if (!customerId) throw new Error("Customer is required");
+    const customer = await client.query(
+      "SELECT id FROM erp_customers WHERE id=$1 AND company_id=$2 AND is_active=TRUE AND is_deleted=FALSE",
+      [customerId, req.user.company_id],
+    );
+    if (!customer.rowCount) throw new Error("Customer not found");
+    const count = await client.query(
+      "SELECT COUNT(*)::int AS count FROM erp_sales_debit_notes WHERE company_id=$1",
+      [req.user.company_id],
+    );
+    const debitNo = `DN-${new Date().getFullYear()}-${String(Number(count.rows[0].count) + 1).padStart(4, "0")}`;
+    const inserted = await client.query(
+      `INSERT INTO erp_sales_debit_notes
+       (company_id,customer_id,invoice_id,debit_note_no,debit_date,reason,subtotal,tax_amount,total_amount,created_by)
+       VALUES ($1,$2,$3,$4,COALESCE($5,CURRENT_DATE),$6,$7,0,$7,$8)
+       RETURNING *`,
+      [req.user.company_id, customerId, invoiceId, debitNo, req.body?.debit_date || null,
+        reason, amount, req.user.id],
+    );
+    await logAudit({ client, companyId: req.user.company_id, userId: req.user.id,
+      entityType: "erp_sales_debit_notes", entityId: inserted.rows[0].id,
+      action: "create", newValues: { debit_note_no: debitNo, amount, reason } });
+    await client.query("COMMIT");
+    return res.status(201).json(inserted.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/debit-notes/:id/post", requirePermission("sales.invoice.post"), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const note = await client.query(
+      "SELECT * FROM erp_sales_debit_notes WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE FOR UPDATE",
+      [req.params.id, req.user.company_id],
+    );
+    if (!note.rowCount || note.rows[0].status !== "draft") throw new Error("Debit note draft not found");
+    const accounts = await client.query(
+      `SELECT id,account_code FROM erp_chart_of_accounts
+       WHERE company_id=$1 AND account_code=ANY($2::text[]) AND is_active=TRUE AND is_postable=TRUE AND is_deleted=FALSE`,
+      [req.user.company_id, [ACCOUNT_CODES.accountsReceivable, ACCOUNT_CODES.salesRevenue]],
+    );
+    const byCode = Object.fromEntries(accounts.rows.map((row) => [row.account_code, row.id]));
+    if (!byCode[ACCOUNT_CODES.accountsReceivable] || !byCode[ACCOUNT_CODES.salesRevenue]) {
+      throw new Error("Accounts receivable or sales revenue account is missing");
+    }
+    const journal = await gl.createJournalInTransaction(client, {
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      entryDate: note.rows[0].debit_date,
+      journalType: "sales",
+      source: "module",
+      referenceNo: note.rows[0].debit_note_no,
+      description: `Debit note ${note.rows[0].debit_note_no}`,
+      lines: [
+        { account_id: byCode[ACCOUNT_CODES.accountsReceivable], debit: Number(note.rows[0].total_amount), credit: 0 },
+        { account_id: byCode[ACCOUNT_CODES.salesRevenue], debit: 0, credit: Number(note.rows[0].total_amount) },
+      ],
+    });
+    await gl.postJournalInTransaction(client, { journalId: journal.id, companyId: req.user.company_id, userId: req.user.id });
+    await client.query(
+      "UPDATE erp_sales_debit_notes SET status='posted',journal_id=$3,updated_by=$4,updated_at=NOW() WHERE id=$1 AND company_id=$2",
+      [note.rows[0].id, req.user.company_id, journal.id, req.user.id],
+    );
+    await client.query("COMMIT");
+    return res.json({ ok: true, debit_note_id: note.rows[0].id, journal_id: journal.id });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    return res.status(400).json({ error: error.message });
+  } finally {
+    client.release();
+  }
 });
 
 router.get("/customer-credit-notes/setup", requirePermission("sales.view"), async (req, res) => {

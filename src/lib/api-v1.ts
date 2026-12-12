@@ -1728,10 +1728,16 @@ export const v1Api = {
         reason?: "atp_failed" | "credit_limit_exceeded";
         shortages?: Array<{ item_id: string; requested: number; available: number }>;
       }>(`/sales/orders/${orderId}/confirm`, { method: "POST" }, token),
-    cancelOrder: (token: string, orderId: string) =>
+    cancelOrder: (token: string, orderId: string, reason = "") =>
       apiV1Fetch<{ ok: boolean; order_id: string; status: string }>(
         `/sales/orders/${orderId}/cancel`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ reason }) },
+        token,
+      ),
+    amendOrder: (token: string, orderId: string, body: Record<string, unknown>) =>
+      apiV1Fetch<{ ok: boolean; order_id: string; version_no: number }>(
+        `/sales/orders/${orderId}/amend`,
+        { method: "POST", body: JSON.stringify(body) },
         token,
       ),
     createDelivery: (

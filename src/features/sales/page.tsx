@@ -72,6 +72,7 @@ export function SalesPage() {
     createSalesOrder,
     confirmSalesOrder,
     cancelSalesOrder,
+    amendSalesOrder,
     createInvoiceFromSalesOrder,
     createSalesPickList,
     confirmSalesPickList,
@@ -380,8 +381,25 @@ export function SalesPage() {
                 }}
                 onProcess={(order) => void processOrder(order)}
                 onCancel={(order) => {
-                  if (!token || !order.internal_id || !window.confirm(`Cancel ${order.id}? Any remaining stock reservation will be released.`)) return;
-                  void cancelSalesOrder(token, order.internal_id).then(async () => { toast.success(`${order.id} cancelled and remaining reserved stock released`); await reloadSalesOrders(); }).catch((error) => toast.error(error instanceof Error ? error.message : "Could not cancel this order"));
+                  if (!token || !order.internal_id) return;
+                  const reason = window.prompt(`Reason for cancelling ${order.id}`)?.trim();
+                  if (!reason) return;
+                  void cancelSalesOrder(token, order.internal_id, reason).then(async () => { toast.success(`${order.id} cancelled and remaining reserved stock released`); await reloadSalesOrders(); }).catch((error) => toast.error(error instanceof Error ? error.message : "Could not cancel this order"));
+                }}
+                onAmend={(order) => {
+                  if (!token || !order.internal_id) return;
+                  const reason = window.prompt(`Reason for amending ${order.id}`)?.trim();
+                  if (!reason) return;
+                  const requiredDate = window.prompt("Required delivery date (YYYY-MM-DD)", order.date)?.trim();
+                  const notes = window.prompt("Amended notes", "")?.trim();
+                  void amendSalesOrder(token, order.internal_id, {
+                    reason,
+                    required_date: requiredDate || null,
+                    notes: notes || null,
+                  }).then(async () => {
+                    toast.success(`${order.id} amended and new version recorded`);
+                    await reloadSalesOrders();
+                  }).catch((error) => toast.error(error instanceof Error ? error.message : "Could not amend order"));
                 }}
               />
             </CardContent>
