@@ -1346,6 +1346,12 @@ export const v1Api = {
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),
+    getQuote: (token: string, id: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/crm/quotes/${encodeURIComponent(id)}`,
+        { signal },
+        token,
+      ),
     updateQuote: (token: string, id: string, action: "send" | "accept" | "reject") =>
       apiV1Fetch<Record<string, unknown>>(
         `/crm/quotes/${encodeURIComponent(id)}/${action}`,
@@ -1359,6 +1365,50 @@ export const v1Api = {
     ) =>
       apiV1Fetch<Record<string, unknown>>(
         `/crm/quotes/${encodeURIComponent(id)}/convert-order`,
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    reviseQuote: (token: string, id: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/crm/quotes/${encodeURIComponent(id)}/revise`,
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    expireQuotes: (token: string) =>
+      apiV1Fetch<{ expired: Record<string, unknown>[] }>(
+        "/crm/quotes/expire",
+        { method: "POST" },
+        token,
+      ),
+    complaints: (token: string, status = "", signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>(
+        `/crm/complaints${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+        { signal },
+        token,
+      ),
+    createComplaint: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/crm/complaints",
+        { method: "POST", body: JSON.stringify(body) },
+        token,
+      ),
+    updateComplaint: (token: string, id: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/crm/complaints/${encodeURIComponent(id)}`,
+        { method: "PUT", body: JSON.stringify(body) },
+        token,
+      ),
+    customer360: (token: string, customerId: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>>(
+        `/crm/customers/${encodeURIComponent(customerId)}/360`,
+        { signal },
+        token,
+      ),
+    customerVisits: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/crm/customer-visits", { signal }, token),
+    createCustomerVisit: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>(
+        "/crm/customer-visits",
         { method: "POST", body: JSON.stringify(body) },
         token,
       ),

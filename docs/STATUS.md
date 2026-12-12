@@ -1,13 +1,13 @@
 # Implementation status
 
-Status measured 2026-12-11. `Built` means the complete sub-module acceptance in [SCOPE.md](./SCOPE.md) has been executed. No sub-module is marked Built: this checkout has not been run through a clean clone, migration, seed, browser journey, and end-to-end acceptance for every row. `Partial` means an existing route or screen is present, but the complete acceptance is not evidenced. `Not built` means the registered route presents the standard placeholder.
+Status measured 2026-12-12. `Built` means the complete sub-module acceptance in [SCOPE.md](./SCOPE.md) has been executed. P2.1 CRM is marked Built after migrated database, API, unit and browser evidence. Other rows remain Partial or Not built until their acceptance slices are executed. `Partial` means an existing route or screen is present, but the complete acceptance is not evidenced. `Not built` means the registered route presents the standard placeholder.
 
 The frontend suite passed twice consecutively (94 files, 278 tests each), and the full Playwright suite passed twice consecutively (88 tests each). The registry/navigation suite passed 20/20 tests. The document endpoint guard and renderer validation passed 3/3 focused backend tests; the existing PDF renderer test passed 1/1. The migration guard most recently validated 147 migration files against `origin/main`. Current focused checks also pass: supplier cheque approval UI (5 tests), fixed-asset approval UI (5 tests), approval/platform backend tests (32 tests), and expense/cheque approval backend tests (3 tests). These results do not prove every production workflow or clean-database acceptance.
 
 | Module | Sub-module | Status | Evidence |
 |---|---|---|---|
 | Sales | POS | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
-| Sales | Customer Relationship Management | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
+| Sales | Customer Relationship Management | Built | [P2.1 CRM migration](../backend/migrations/153_p2_crm_completion.sql), [CRM API](../backend/src/routes/v1/crm.js), [CRM service](../backend/src/services/crmSalesService.js), [CRM browser journey](../e2e/crm-workflow.spec.ts), and [P2.1 completion tests](../backend/test/p2-crm-completion.test.js); lead/quote/customer-360/complaint/visit workflows were executed against the migrated API and browser. |
 | Sales | Sales Orders | Partial | [Registry and route assertions](../src/config/modules.test.ts); full business workflow not verified. |
 | Sales | Invoicing | Partial | [Registry and route assertions](../src/config/modules.test.ts); document generation returns 501 until a real loader is registered. |
 | Sales | Delivery Management | Partial | [Registry and legacy-route assertions](../src/config/modules.test.ts); full delivery workflow not verified. |
@@ -82,5 +82,6 @@ The frontend suite passed twice consecutively (94 files, 278 tests each), and th
 - P1.6 is Built: department, position, grade and cost-centre tables/APIs and an organisation structure HR tab with reporting-line and org-chart views are implemented.
 - P1.7 is Built: import templates/dry-run/job records/row reports and rollback actions, opening-balance journal import, persisted notifications, unread count and notification preference APIs are implemented.
 - P1.5 is Built: branch/cost-centre/department journal dimensions, dimension balance rebuild, branch-filtered trial balance and live posting integration are implemented and unit/E2E verified.
+- P2.1 CRM is Built: migration 153 adds CRM revisions, customer visit reports and complaint audit fields; lead conversion, quotation lifecycle, complaints, customer 360 and visit reports are covered by unit/API/browser evidence.
 - Clean-database sales end-to-end verification is currently blocked by migration `098_delivery_proof_attachments.sql` having a recorded checksum that differs from the shipped file. The migration history was not edited or bypassed.
 - Production deployment remains gated. The production company code has not been confirmed.

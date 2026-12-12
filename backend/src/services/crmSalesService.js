@@ -357,7 +357,7 @@ async function listActivities({ companyId, leadId = null, opportunityId = null, 
 }
 
 async function createActivity({ companyId, userId, payload = {} }) {
-  const { lead_id, opportunity_id, customer_id, activity_type, subject, description, activity_date, assigned_to } = payload;
+  const { lead_id, opportunity_id, customer_id, activity_type, subject, description, activity_date, reminder_at, assigned_to } = payload;
   if (!activity_type || !subject) throw new Error("Activity type and subject are required");
   if (!/^(call|email|meeting|task|note)$/.test(String(activity_type))) {
     throw new Error("Activity type is not supported");
@@ -379,11 +379,11 @@ async function createActivity({ companyId, userId, payload = {} }) {
     const result = await client.query(
       `INSERT INTO erp_crm_activities (
          company_id, lead_id, opportunity_id, customer_id, activity_type, subject, description,
-         activity_date, assigned_to, created_by, updated_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,NOW()),$9,$10,$10)
+         activity_date, reminder_at, assigned_to, created_by, updated_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,NOW()),$9,$10,$11,$11)
        RETURNING *`,
       [companyId, lead_id || null, opportunity_id || null, customer_id || null, activity_type, subject,
-        description || null, activity_date || null, assigned_to || null, userId],
+        description || null, activity_date || null, reminder_at || null, assigned_to || null, userId],
     );
     await client.query("COMMIT");
     return result.rows[0];
@@ -696,6 +696,207 @@ async function convertQuoteToSalesOrder({ companyId, userId, quoteId, warehouseI
   }
 }
 
+async function reviseQuote({ companyId, userId, quoteId, lines = [], validUntil = null }) {
+  if (!Array.isArray(lines) || !lines.length) throw new Error("Revision lines are required");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const quote = await client.query(
+      `SELECT * FROM erp_quotations
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE AND status IN ('draft','sent','rejected')
+       FOR UPDATE`,
+      [quoteId, companyId],
+    );
+    if (!quote.rowCount) throw new Error("Quotation cannot be revised in its current status");
+    const current = quote.rows[0];
+    const revision = await client.query(
+      `SELECT COALESCE(MAX(revision_no),0)::int AS revision_no
+       FROM erp_quotation_revisions WHERE company_id=$1 AND quotation_id=$2`,
+      [companyId, quoteId],
+    );
+    await client.query(
+      `INSERT INTO erp_quotation_revisions
+       (company_id,quotation_id,revision_no,subtotal,discount_amount,tax_amount,total_amount,snapshot,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
+      [companyId, quoteId, Number(revision.rows[0].revision_no) + 1,
+        current.subtotal, current.discount_amount, current.tax_amount, current.total_amount,
+        JSON.stringify({ quote: current, lines: (await client.query(
+          "SELECT * FROM erp_quotation_lines WHERE company_id=$1 AND quotation_id=$2 AND is_deleted=FALSE ORDER BY line_no",
+          [companyId, quoteId],
+        )).rows }), userId],
+    );
+    await client.query("DELETE FROM erp_quotation_lines WHERE company_id=$1 AND quotation_id=$2", [companyId, quoteId]);
+    let subtotal = 0;
+    let discountAmount = 0;
+    let taxAmount = 0;
+    for (const [index, line] of lines.entries()) {
+      const item = await client.query(
+        `SELECT id, standard_cost FROM erp_items
+         WHERE id=$1 AND company_id=$2 AND is_active=TRUE AND is_deleted=FALSE`,
+        [line.item_id, companyId],
+      );
+      if (!item.rowCount) throw new Error("Quotation item is not active in this company");
+      const quantity = Number(line.quantity);
+      const discountPercent = Number(line.discount_percent || 0);
+      if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("Quotation quantity must be greater than zero");
+      if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+        throw new Error("Quotation discount must be between 0 and 100");
+      }
+      const unitPrice = Number(item.rows[0].standard_cost || 0);
+      const gross = quantity * unitPrice;
+      const lineDiscount = gross * discountPercent / 100;
+      const net = gross - lineDiscount;
+      const lineTax = 0;
+      subtotal += gross;
+      discountAmount += lineDiscount;
+      taxAmount += lineTax;
+      await client.query(
+        `INSERT INTO erp_quotation_lines
+         (company_id,quotation_id,line_no,item_id,quantity,unit_price,discount_percent,line_total,created_by,updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+        [companyId, quoteId, index + 1, line.item_id, quantity, unitPrice, discountPercent, roundMoney(net + lineTax), userId],
+      );
+    }
+    const updated = await client.query(
+      `UPDATE erp_quotations
+       SET subtotal=$3,discount_amount=$4,tax_amount=$5,total_amount=$6,
+           valid_until=COALESCE($7::date,valid_until),status='draft',updated_by=$8,updated_at=NOW()
+       WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+       RETURNING *`,
+      [quoteId, companyId, roundMoney(subtotal), roundMoney(discountAmount),
+        roundMoney(taxAmount), roundMoney(subtotal - discountAmount + taxAmount),
+        validUntil || null, userId],
+    );
+    await client.query("COMMIT");
+    return updated.rows[0];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function expireQuotes({ companyId }) {
+  const result = await pool.query(
+    `UPDATE erp_quotations SET status='expired',updated_at=NOW()
+     WHERE company_id=$1 AND is_deleted=FALSE AND status IN ('draft','sent')
+       AND valid_until IS NOT NULL AND valid_until<CURRENT_DATE
+     RETURNING id,quote_no`,
+    [companyId],
+  );
+  return result.rows;
+}
+
+async function listComplaints({ companyId, status = null }) {
+  const params = [companyId];
+  let filter = " WHERE c.company_id=$1 AND c.is_deleted=FALSE";
+  if (status) {
+    params.push(String(status));
+    filter += ` AND c.status=$${params.length}`;
+  }
+  const result = await pool.query(
+    `SELECT c.*, customer.name AS customer_name, owner.full_name AS owner_name
+     FROM erp_crm_complaints c
+     LEFT JOIN erp_customers customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
+     LEFT JOIN erp_users owner ON owner.id=c.owner_id AND owner.company_id=c.company_id
+     ${filter} ORDER BY c.sla_due_at NULLS LAST,c.created_at DESC`,
+    params,
+  );
+  return result.rows;
+}
+
+async function createComplaint({ companyId, userId, payload = {} }) {
+  const subject = String(payload.subject || "").trim();
+  if (!subject) throw new Error("Complaint subject is required");
+  if (payload.customer_id) {
+    const customer = await pool.query(
+      "SELECT id FROM erp_customers WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+      [payload.customer_id, companyId],
+    );
+    if (!customer.rowCount) throw new Error("Complaint customer must belong to this company");
+  }
+  const number = await nextDocumentNo(pool, { companyId, docType: "crm_complaint", prefix: "CMP" });
+  const result = await pool.query(
+    `INSERT INTO erp_crm_complaints
+       (company_id,complaint_no,customer_id,subject,description,owner_id,sla_due_at,status,feedback,created_by,updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$9)
+     RETURNING *`,
+    [companyId, number, payload.customer_id || null, subject, payload.description || null,
+      payload.owner_id || null, payload.sla_due_at || null, payload.feedback || null, userId],
+  );
+  return result.rows[0];
+}
+
+async function updateComplaint({ companyId, userId, complaintId, payload = {} }) {
+  const result = await pool.query(
+    `UPDATE erp_crm_complaints
+     SET subject=COALESCE($3,subject),description=COALESCE($4,description),
+         owner_id=COALESCE($5,owner_id),sla_due_at=COALESCE($6,sla_due_at),
+         status=COALESCE($7,status),feedback=COALESCE($8,feedback),
+         updated_by=$9,updated_at=NOW()
+     WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE
+     RETURNING *`,
+    [complaintId, companyId, payload.subject || null, payload.description || null,
+      payload.owner_id || null, payload.sla_due_at || null, payload.status || null,
+      payload.feedback || null, userId],
+  );
+  if (!result.rowCount) throw new Error("Complaint not found");
+  return result.rows[0];
+}
+
+async function listCustomerVisits({ companyId }) {
+  const result = await pool.query(
+    `SELECT v.*,c.name AS customer_name,u.full_name AS visited_name
+     FROM erp_customer_visit_reports v
+     LEFT JOIN erp_customers c ON c.id=v.customer_id AND c.company_id=v.company_id
+     LEFT JOIN erp_users u ON u.id=v.visited_by AND u.company_id=v.company_id
+     WHERE v.company_id=$1 AND v.is_deleted=FALSE
+     ORDER BY v.visited_at DESC`,
+    [companyId],
+  );
+  return result.rows;
+}
+
+async function createCustomerVisit({ companyId, userId, payload = {} }) {
+  const purpose = String(payload.purpose || "").trim();
+  if (!purpose) throw new Error("Visit purpose is required");
+  const visitNo = await nextDocumentNo(pool, { companyId, docType: "customer_visit_report", prefix: "VISIT" });
+  const result = await pool.query(
+    `INSERT INTO erp_customer_visit_reports
+       (company_id,visit_no,customer_id,lead_id,opportunity_id,visited_at,visited_by,purpose,notes,outcome,next_action_at,created_by,updated_by)
+     VALUES ($1,$2,$3,$4,$5,COALESCE($6,NOW()),$7,$8,$9,$10,$11,$12,$12)
+     RETURNING *`,
+    [companyId, visitNo, payload.customer_id || null, payload.lead_id || null, payload.opportunity_id || null,
+      payload.visited_at || null, payload.visited_by || userId, purpose, payload.notes || null,
+      payload.outcome || null, payload.next_action_at || null, userId],
+  );
+  return result.rows[0];
+}
+
+async function getCustomer360({ companyId, customerId }) {
+  const customer = await pool.query(
+    "SELECT * FROM erp_customers WHERE id=$1 AND company_id=$2 AND is_deleted=FALSE",
+    [customerId, companyId],
+  );
+  if (!customer.rowCount) throw new Error("Customer not found");
+  const [opportunities, quotes, invoices, activities, complaints] = await Promise.all([
+    pool.query("SELECT * FROM erp_opportunities WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE ORDER BY created_at DESC", [companyId, customerId]),
+    pool.query("SELECT * FROM erp_quotations WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE ORDER BY quote_date DESC", [companyId, customerId]),
+    pool.query("SELECT * FROM erp_customer_invoices WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE ORDER BY invoice_date DESC", [companyId, customerId]),
+    pool.query("SELECT * FROM erp_crm_activities WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE ORDER BY activity_date DESC", [companyId, customerId]),
+    pool.query("SELECT * FROM erp_crm_complaints WHERE company_id=$1 AND customer_id=$2 AND is_deleted=FALSE ORDER BY created_at DESC", [companyId, customerId]),
+  ]);
+  return {
+    customer: customer.rows[0],
+    opportunities: opportunities.rows,
+    quotations: quotes.rows,
+    invoices: invoices.rows,
+    activities: activities.rows,
+    complaints: complaints.rows,
+  };
+}
+
 module.exports = {
   listLeads,
   createLead,
@@ -714,4 +915,12 @@ module.exports = {
   updateQuoteStatus,
   acceptQuote,
   convertQuoteToSalesOrder,
+  reviseQuote,
+  expireQuotes,
+  listComplaints,
+  createComplaint,
+  updateComplaint,
+  listCustomerVisits,
+  createCustomerVisit,
+  getCustomer360,
 };

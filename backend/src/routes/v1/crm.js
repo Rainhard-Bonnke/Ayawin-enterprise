@@ -218,12 +218,13 @@ router.post("/quotes", requirePermission("sales.create"), async (req, res) => {
 
 router.post("/quotes/:id/send", requirePermission("sales.create"), async (req, res) => {
   try {
-    return res.json(await crmSalesService.updateQuoteStatus({
+    const quote = await crmSalesService.updateQuoteStatus({
       companyId: req.user.company_id,
       userId: req.user.id,
       quoteId: req.params.id,
       status: "sent",
-    }));
+    });
+    return res.json(quote);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -266,6 +267,95 @@ router.post("/quotes/:id/convert-order", requirePermission("sales.order.create")
       permissions: req.user.permissions,
     });
     return res.status(201).json(result);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/quotes/:id/revise", requirePermission("sales.create"), async (req, res) => {
+  try {
+    return res.json(await crmSalesService.reviseQuote({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      quoteId: req.params.id,
+      lines: req.body?.lines || [],
+      validUntil: req.body?.valid_until || null,
+    }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/quotes/expire", requirePermission("sales.create"), async (req, res) => {
+  try {
+    return res.json({ expired: await crmSalesService.expireQuotes({ companyId: req.user.company_id }) });
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.get("/complaints", requirePermission("sales.view"), async (req, res) => {
+  try {
+    return res.json(await crmSalesService.listComplaints({
+      companyId: req.user.company_id,
+      status: req.query.status || null,
+    }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/complaints", requirePermission("sales.create"), async (req, res) => {
+  try {
+    return res.status(201).json(await crmSalesService.createComplaint({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      payload: req.body || {},
+    }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.put("/complaints/:id", requirePermission("sales.create"), async (req, res) => {
+  try {
+    return res.json(await crmSalesService.updateComplaint({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      complaintId: req.params.id,
+      payload: req.body || {},
+    }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.get("/customers/:id/360", requirePermission("sales.view"), async (req, res) => {
+  try {
+    return res.json(await crmSalesService.getCustomer360({
+      companyId: req.user.company_id,
+      customerId: req.params.id,
+    }));
+  } catch (error) {
+    return res.status(404).json({ error: error.message });
+  }
+});
+
+router.get("/customer-visits", requirePermission("sales.view"), async (req, res) => {
+  try {
+    return res.json(await crmSalesService.listCustomerVisits({ companyId: req.user.company_id }));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+router.post("/customer-visits", requirePermission("sales.create"), async (req, res) => {
+  try {
+    return res.status(201).json(await crmSalesService.createCustomerVisit({
+      companyId: req.user.company_id,
+      userId: req.user.id,
+      payload: req.body || {},
+    }));
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }

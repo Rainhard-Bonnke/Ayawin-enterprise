@@ -143,6 +143,7 @@ export const queryKeys = {
     opportunities: () => ["crm", "opportunities"] as const,
     quotes: (filters: Record<string, unknown> = {}) => ["crm", "quotes", filters] as const,
     activities: () => ["crm", "activities"] as const,
+    customer360: (customerId: string) => ["crm", "customer-360", customerId] as const,
     salesRepresentatives: () => ["crm", "sales-representatives"] as const,
   },
   sales: {

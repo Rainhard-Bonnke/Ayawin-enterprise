@@ -48,7 +48,7 @@ import {
 
 
 type Row = Record<string, unknown>;
-const CRM_TAB_VALUES = ["leads", "opportunities", "quotes"] as const;
+const CRM_TAB_VALUES = ["leads", "opportunities", "quotes", "complaints", "customer360"] as const;
 const text = (row: Row, key: string, fallback = "—") => String(row[key] ?? fallback);
 const dateToday = () => new Date().toISOString().slice(0, 10);
 
@@ -74,6 +74,19 @@ export function CrmPage() {
     defaultValues: { warehouse_id: "", required_date: dateToday() },
   });
   const [convertingQuote, setConvertingQuote] = useState<Row | null>(null);
+  const [complaintDraft, setComplaintDraft] = useState({
+    customer_id: "",
+    subject: "",
+    description: "",
+    sla_due_at: "",
+  });
+  const [customer360Id, setCustomer360Id] = useState("");
+  const [visitDraft, setVisitDraft] = useState({
+    customer_id: "",
+    purpose: "",
+    notes: "",
+    outcome: "",
+  });
   const activityForm = useForm<CrmActivityFormValues>({
     resolver: zodResolver(crmActivitySchema),
     defaultValues: { lead_id: "", subject: "", description: "" },
@@ -90,6 +103,8 @@ export function CrmPage() {
         customerRows,
         itemRows,
         warehouseRows,
+        complaints,
+        customerVisits,
       ] = await Promise.all([
         v1Api.crm.leads(token!, { q: leadSearch }, signal),
         v1Api.crm.opportunities(token!, signal),
@@ -98,6 +113,8 @@ export function CrmPage() {
         v1Api.master.customers(token!, "", signal),
         v1Api.master.items(token!, 500, signal),
         v1Api.master.warehouses(token!, signal),
+        v1Api.crm.complaints(token!, "", signal),
+        v1Api.crm.customerVisits(token!, signal),
       ]);
       return {
         leads: leadResult.data,
@@ -109,6 +126,8 @@ export function CrmPage() {
         warehouses: warehouseRows
           .map(normalizeMasterWarehouse)
           .filter((warehouse) => warehouse.is_active),
+        complaints,
+        visits: customerVisits,
       };
     },
     { enabled: Boolean(token) },
@@ -171,6 +190,33 @@ export function CrmPage() {
       }),
     invalidate: [...invalidate, queryKeys.sales.orderLists()],
   });
+  const reviseQuote = useAction({
+    mutationFn: (input: { id: string; body: Row }) =>
+      v1Api.crm.reviseQuote(token!, input.id, input.body),
+    invalidate,
+  });
+  const expireQuotes = useAction({
+    mutationFn: () => v1Api.crm.expireQuotes(token!),
+    invalidate,
+  });
+  const createComplaint = useAction({
+    mutationFn: (body: Row) => v1Api.crm.createComplaint(token!, body),
+    invalidate: [...invalidate],
+  });
+  const createCustomerVisit = useAction({
+    mutationFn: (body: Row) => v1Api.crm.createCustomerVisit(token!, body),
+    invalidate,
+  });
+  const updateComplaint = useAction({
+    mutationFn: (input: { id: string; body: Row }) =>
+      v1Api.crm.updateComplaint(token!, input.id, input.body),
+    invalidate,
+  });
+  const customer360Query = useList(
+    queryKeys.crm.customer360(customer360Id),
+    ({ signal }) => v1Api.crm.customer360(token!, customer360Id, signal),
+    { enabled: Boolean(token && customer360Id) },
+  );
 
   const run = async (label: string, action: () => Promise<unknown>, after?: () => void) => {
     try {
@@ -292,6 +338,8 @@ export function CrmPage() {
           <TabsTrigger value="leads">Leads & activity</TabsTrigger>
           <TabsTrigger value="opportunities">Opportunities</TabsTrigger>
           <TabsTrigger value="quotes">Quotations</TabsTrigger>
+          <TabsTrigger value="complaints">Complaints</TabsTrigger>
+          <TabsTrigger value="customer360">Customer 360</TabsTrigger>
         </TabsList>
         <TabsContent value="leads" className="space-y-4">
           <Card>
@@ -399,6 +447,158 @@ export function CrmPage() {
                   </TableBody>
                 </Table>
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="complaints" className="space-y-4">
+          <Card>
+            <CardContent className="space-y-3 p-4">
+              <h2 className="font-semibold">Log a complaint</h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="complaint-customer">Customer</Label>
+                  <select id="complaint-customer" className="h-10 w-full rounded-md border px-3 text-sm"
+                    value={complaintDraft.customer_id}
+                    onChange={(event) => setComplaintDraft({ ...complaintDraft, customer_id: event.target.value })}>
+                    <option value="">Optional customer</option>
+                    {(data?.customers || []).map((customer) => (
+                      <option key={customer.id} value={customer.id}>{customer.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <FormField label="Subject">
+                  <Input id="complaint-subject" value={complaintDraft.subject}
+                    onChange={(event) => setComplaintDraft({ ...complaintDraft, subject: event.target.value })} />
+                </FormField>
+                <FormField label="Description">
+                  <Input id="complaint-description" value={complaintDraft.description}
+                    onChange={(event) => setComplaintDraft({ ...complaintDraft, description: event.target.value })} />
+                </FormField>
+                <FormField label="SLA due">
+                  <Input id="complaint-sla" type="datetime-local" value={complaintDraft.sla_due_at}
+                    onChange={(event) => setComplaintDraft({ ...complaintDraft, sla_due_at: event.target.value })} />
+                </FormField>
+                <Button type="button" disabled={!canCreate || !complaintDraft.subject}
+                  onClick={() => void run("Complaint logged", async () => {
+                    await createComplaint.mutateAsync({
+                      ...complaintDraft,
+                      sla_due_at: complaintDraft.sla_due_at || null,
+                    });
+                    setComplaintDraft({ customer_id: "", subject: "", description: "", sla_due_at: "" });
+                  })}>
+                  Log complaint
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="overflow-x-auto p-4">
+              <Table>
+                <TableHeader><TableRow>
+                  <TableHead>Reference</TableHead><TableHead>Customer</TableHead><TableHead>Subject</TableHead><TableHead>Owner</TableHead><TableHead>SLA</TableHead><TableHead>Status</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {(data?.complaints || []).map((complaint) => (
+                    <TableRow key={String(complaint.id)}>
+                      <TableCell className="font-mono text-xs">{text(complaint, "complaint_no")}</TableCell>
+                      <TableCell>{text(complaint, "customer_name")}</TableCell>
+                      <TableCell>{text(complaint, "subject")}</TableCell>
+                      <TableCell>{text(complaint, "owner_name")}</TableCell>
+                      <TableCell>{text(complaint, "sla_due_at").slice(0, 16)}</TableCell>
+                      <TableCell>
+                        <select aria-label={`Status for ${text(complaint, "complaint_no")}`} className="h-9 rounded-md border px-2 text-sm"
+                          value={String(complaint.status)} disabled={!canCreate}
+                          onChange={(event) => void run("Complaint updated", () =>
+                            updateComplaint.mutateAsync({ id: String(complaint.id), body: { status: event.target.value } }))}>
+                          <option value="open">Open</option>
+                          <option value="investigating">Investigating</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!data?.complaints?.length && <EmptyRow colSpan={6} text="No complaints recorded." />}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="customer360" className="space-y-4">
+          <Card>
+            <CardContent className="space-y-3 p-4">
+              <div className="flex items-end gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="customer-360">Customer</Label>
+                  <select id="customer-360" className="h-10 min-w-64 rounded-md border px-3 text-sm"
+                    value={customer360Id} onChange={(event) => setCustomer360Id(event.target.value)}>
+                    <option value="">Select customer</option>
+                    {(data?.customers || []).map((customer) => (
+                      <option key={customer.id} value={customer.id}>{customer.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {customer360Query.isFetching && <span className="text-sm text-muted-foreground">Loading…</span>}
+              </div>
+              <Card>
+                <CardContent className="space-y-3 p-3">
+                  <h3 className="font-medium">Log customer visit</h3>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="visit-customer">Customer</Label>
+                      <select id="visit-customer" className="h-10 w-full rounded-md border px-3 text-sm"
+                        value={visitDraft.customer_id}
+                        onChange={(event) => setVisitDraft({ ...visitDraft, customer_id: event.target.value })}>
+                        <option value="">Select customer</option>
+                        {(data?.customers || []).map((customer) => (
+                          <option key={customer.id} value={customer.id}>{customer.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <FormField label="Purpose">
+                      <Input id="visit-purpose" value={visitDraft.purpose}
+                        onChange={(event) => setVisitDraft({ ...visitDraft, purpose: event.target.value })} />
+                    </FormField>
+                    <FormField label="Notes">
+                      <Input id="visit-notes" value={visitDraft.notes}
+                        onChange={(event) => setVisitDraft({ ...visitDraft, notes: event.target.value })} />
+                    </FormField>
+                    <FormField label="Outcome">
+                      <Input id="visit-outcome" value={visitDraft.outcome}
+                        onChange={(event) => setVisitDraft({ ...visitDraft, outcome: event.target.value })} />
+                    </FormField>
+                  </div>
+                  <Button type="button" disabled={!canCreate || !visitDraft.customer_id || !visitDraft.purpose}
+                    onClick={() => void run("Customer visit logged", async () => {
+                      await createCustomerVisit.mutateAsync(visitDraft);
+                      setVisitDraft({ customer_id: "", purpose: "", notes: "", outcome: "" });
+                    })}>Save visit</Button>
+                  {(data?.visits || []).length > 0 && (
+                    <div className="text-xs text-muted-foreground">
+                      {(data?.visits as Record<string, unknown>[]).slice(0, 5).map((visit) =>
+                        `${String(visit.visit_no)} · ${String(visit.customer_name || "Customer")}`
+                      ).join("  |  ")}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+              {customer360Query.data && (
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    ["Customer", text(customer360Query.data.customer as Row, "name")],
+                    ["Opportunities", String((customer360Query.data.opportunities as unknown[])?.length || 0)],
+                    ["Quotations", String((customer360Query.data.quotations as unknown[])?.length || 0)],
+                    ["Invoices", String((customer360Query.data.invoices as unknown[])?.length || 0)],
+                    ["Activities", String((customer360Query.data.activities as unknown[])?.length || 0)],
+                    ["Complaints", String((customer360Query.data.complaints as unknown[])?.length || 0)],
+                  ].map(([label, value]) => (
+                    <Card key={label}><CardContent className="p-3">
+                      <p className="text-xs uppercase text-muted-foreground">{label}</p>
+                      <p className="mt-1 font-semibold">{value}</p>
+                    </CardContent></Card>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -521,7 +721,13 @@ export function CrmPage() {
         <TabsContent value="quotes" className="space-y-4">
           <Card>
             <CardContent className="space-y-3 p-4">
-              <h2 className="font-semibold">Prepare a quotation</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold">Prepare a quotation</h2>
+                <Button size="sm" variant="outline" disabled={!canCreate || expireQuotes.isPending}
+                  onClick={() => void run("Expired quotations updated", () => expireQuotes.mutateAsync(undefined))}>
+                  Expire overdue
+                </Button>
+              </div>
               <p className="text-sm text-muted-foreground">
                 Prices and VAT are resolved from effective company rules when saved.
               </p>
@@ -620,6 +826,30 @@ export function CrmPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
+                          {["draft", "sent", "rejected"].includes(String(quote.status)) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={!canCreate}
+                              onClick={() =>
+                                void run("Quotation revision saved", async () => {
+                                  if (!token) return;
+                                  const full = await v1Api.crm.getQuote(token, String(quote.id));
+                                  const lines = (Array.isArray(full.lines) ? full.lines : []).map((line) => ({
+                                    item_id: String(line.item_id),
+                                    quantity: Number(line.quantity),
+                                    discount_percent: Number(line.discount_percent || 0),
+                                  }));
+                                  await reviseQuote.mutateAsync({
+                                    id: String(quote.id),
+                                    body: { lines, valid_until: quote.valid_until || null },
+                                  });
+                                })
+                              }
+                            >
+                              Revise
+                            </Button>
+                          )}
                           {quote.status === "draft" && (
                             <Button
                               size="sm"

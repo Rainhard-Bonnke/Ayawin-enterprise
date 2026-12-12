@@ -52,6 +52,10 @@ test("CRM converts lead to opportunity and accepted quote to a sales order", asy
       activities.push(activity);
       return route.fulfill({ status: 201, json: activity });
     }
+    if (path === "/crm/complaints" && method === "GET") return route.fulfill({ json: [] });
+    if (path === "/crm/complaints" && method === "POST") return route.fulfill({ status: 201, json: { id: "complaint-1", complaint_no: "CMP-2026-0001", status: "open" } });
+    if (path === "/crm/customer-visits" && method === "GET") return route.fulfill({ json: [] });
+    if (path === "/crm/customer-visits" && method === "POST") return route.fulfill({ status: 201, json: { id: "visit-1", visit_no: "VISIT-2026-0001" } });
     if (path === "/crm/quotes" && method === "POST") {
       quote = { id: "quote-1", quote_no: "QT-2026-0001", customer_id: "customer-1", customer_name: "UAT Retailer", quote_date: new Date().toISOString().slice(0, 10), valid_until: null, status: "draft", total_amount: 140 };
       return route.fulfill({ status: 201, json: quote });
@@ -110,7 +114,7 @@ test("CRM converts lead to opportunity and accepted quote to a sales order", asy
   expect(opportunities).toHaveLength(1);
 
   await page.getByRole("tab", { name: "Quotations" }).click();
-  await page.getByLabel("Customer").selectOption("customer-1");
+  await page.getByLabel("Customer", { exact: true }).selectOption("customer-1");
   await page.getByLabel("Item").selectOption("item-1");
   await page.getByLabel("Quantity").fill("1.12345");
   await page.getByLabel("Discount %").fill("100.01");

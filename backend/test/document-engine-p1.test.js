@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const crypto = require("crypto");
 const engine = require("../src/services/documentEngine");
 
-test("P1 document catalogue exposes all ten required first documents", () => {
+test("P1 and P2.1 document catalogue exposes required document types", () => {
   assert.deepEqual(
     [...engine.SUPPORTED_DOCUMENT_TYPES].sort(),
     [
@@ -14,6 +14,8 @@ test("P1 document catalogue exposes all ten required first documents", () => {
       "journal_voucher",
       "official_receipt",
       "payment_voucher",
+      "quotation",
+      "customer_visit_report",
       "payslip",
       "purchase_order",
       "tax_invoice",

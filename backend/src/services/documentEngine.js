@@ -15,6 +15,8 @@ const SUPPORTED_DOCUMENT_TYPES = new Set([
   "payslip",
   "journal_voucher",
   "payment_voucher",
+  "quotation",
+  "customer_visit_report",
 ]);
 
 function buildQrPayload({ type, id, verificationUrl }) {
@@ -384,6 +386,53 @@ async function loadDocumentPayload({ companyId, documentType, documentId, db = p
     parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
     totals = { subtotal: 0, tax: 0, total: 0 };
     title = "Delivery Note"; number = header.delivery_no; issuedAt = header.delivery_date;
+  } else if (documentType === "quotation") {
+    const quote = await db.query(
+      `SELECT q.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone
+       FROM erp_quotations q JOIN erp_customers c ON c.id=q.customer_id AND c.company_id=q.company_id
+       WHERE q.id=$1 AND q.company_id=$2 AND q.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    header = quote.rows[0];
+    if (!header) throw new Error("Quotation was not found");
+    const quoteLines = await db.query(
+      `SELECT l.quantity,l.unit_price,l.discount_percent,l.line_total,i.name AS item_name,i.item_code
+       FROM erp_quotation_lines l JOIN erp_items i ON i.id=l.item_id AND i.company_id=l.company_id
+       WHERE l.quotation_id=$1 AND l.company_id=$2 AND l.is_deleted=FALSE ORDER BY l.line_no`,
+      [documentId, companyId],
+    );
+    lines = quoteLines.rows.map((line) => ({
+      description: `${line.item_code || ""} ${line.item_name}${Number(line.discount_percent) ? ` (${line.discount_percent}% discount)` : ""}`.trim(),
+      quantity: Number(line.quantity),
+      unitPrice: Number(line.unit_price),
+      amount: Number(line.line_total),
+    }));
+    parties = { name: header.party_name, email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: Number(header.subtotal || 0), tax: Number(header.tax_amount || 0), total: Number(header.total_amount || 0) };
+    title = "Quotation"; number = header.quote_no; issuedAt = header.quote_date;
+  } else if (documentType === "customer_visit_report") {
+    const visit = await db.query(
+      `SELECT v.*, c.name AS party_name, c.email AS party_email, c.phone AS party_phone,
+              u.full_name AS visited_name
+       FROM erp_customer_visit_reports v
+       LEFT JOIN erp_customers c ON c.id=v.customer_id AND c.company_id=v.company_id
+       LEFT JOIN erp_users u ON u.id=v.visited_by AND u.company_id=v.company_id
+       WHERE v.id=$1 AND v.company_id=$2 AND v.is_deleted=FALSE`,
+      [documentId, companyId],
+    );
+    header = visit.rows[0];
+    if (!header) throw new Error("Customer visit report was not found");
+    lines = [{
+      description: `${header.purpose}${header.outcome ? ` - Outcome: ${header.outcome}` : ""}`,
+      quantity: 1,
+      unitPrice: 0,
+      amount: 0,
+    }];
+    parties = { name: header.party_name || "Customer", email: header.party_email, contact: header.party_phone };
+    totals = { subtotal: 0, tax: 0, total: 0 };
+    title = "Customer Visit Report"; number = header.visit_no;
+    issuedAt = String(header.visited_at || new Date()).slice(0, 10);
+    preparedBy = header.visited_name || "Sales Representative";
   } else if (documentType === "purchase_order") {
     const po = await db.query(
       `SELECT po.*, v.name AS party_name, v.email AS party_email, v.phone AS party_phone
