@@ -312,6 +312,43 @@ for (const row of rows) {
   }
 }
 
+const documentEngineSource = fs.readFileSync(
+  path.join(root, "backend", "src", "services", "documentEngine.js"),
+  "utf8",
+);
+const supportedDocumentMatch = documentEngineSource.match(
+  /const SUPPORTED_DOCUMENT_TYPES = new Set\(\[([\s\S]*?)\]\);/,
+);
+const supportedDocumentTypes = new Set(
+  [...(supportedDocumentMatch?.[1].matchAll(/"([^"]+)"/g) || [])].map((match) => match[1]),
+);
+
+for (const row of rows) {
+  if (row.status !== "Built") continue;
+  const registryItem = canonicalEntries.find(
+    (entry) => entry.moduleId === [...modules].find((module) => module.title === row.moduleTitle)?.moduleId
+      && entry.title === row.title,
+  );
+  if (!registryItem) {
+    fail(`Built row ${statusKey(row)} has no registry screen`);
+    continue;
+  }
+  for (const documentType of registryItem.documentTypes) {
+    if (!supportedDocumentTypes.has(documentType)) {
+      fail(`Built row ${statusKey(row)} declares unsupported document ${documentType}`);
+    }
+  }
+  if (!row.evidence.includes("../backend/") || !row.evidence.includes("../e2e/")) {
+    fail(`Built row ${statusKey(row)} lacks API/backend and browser evidence links`);
+  }
+}
+
+for (const supportedDocumentType of supportedDocumentTypes) {
+  if (!documents.has(supportedDocumentType)) {
+    fail(`Document engine supports ${supportedDocumentType}, but no registry screen offers it`);
+  }
+}
+
 const statusLinks = [...statusText.matchAll(/\]\(([^)]+)\)/g)].map((match) =>
   path.resolve(path.dirname(statusPath), match[1]),
 );

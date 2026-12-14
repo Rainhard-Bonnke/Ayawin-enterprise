@@ -145,7 +145,7 @@ describe("module registry", () => {
       "debit_note",
       "credit_note",
       "pick_list",
-      "load_dispatch_sheet",
+      "load_sheet",
       "delivery_note",
       "proof_of_delivery",
       "route_settlement_sheet",

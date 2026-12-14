@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: starter
     buildCommand: cd backend && npm ci
-    preDeployCommand: cd backend && npm run db:migrate
+    preDeployCommand: cd backend && DATABASE_ROLE=migrations npm run db:migrate && DATABASE_ROLE=migrations npm run db:roles
     startCommand: cd backend && npm start
     healthCheckPath: /ready
     autoDeploy: true
@@ -23,6 +23,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_APP_USER
+        value: ayawin_app
+      - key: DATABASE_APP_PASSWORD
+        sync: false
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -101,6 +107,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
       - key: INTEGRATION_ENCRYPTION_KEY
         sync: false
       - key: INTEGRATION_ENCRYPTION_KEY_VERSION
@@ -134,6 +146,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
       - key: INTEGRATION_ENCRYPTION_KEY
         sync: false
       - key: INTEGRATION_ENCRYPTION_KEY_VERSION
@@ -167,6 +185,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
       - key: MFA_ENCRYPTION_KEY
         sync: false
       - key: PII_ENCRYPTION_KEY
@@ -196,6 +220,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
 
   - type: worker
     name: ayawin-hr-compliance-worker
@@ -214,6 +244,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
 
   - type: worker
     name: ayawin-approval-escalation-worker
@@ -232,6 +268,12 @@ services:
           property: connectionString
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_ROLE
+        value: worker
+      - key: DATABASE_WORKER_USER
+        value: ayawin_worker
+      - key: DATABASE_WORKER_PASSWORD
+        sync: false
 
   - type: keyvalue
     name: ayawin-redis

@@ -11,6 +11,7 @@ const performance = require("../../src/services/salesPerformanceService");
 
 test("P2 business outcome: lead to quote to order to delivery to invoice to receipt and dunning to return and commission", async () => {
   const context = await getTestContext();
+  await pool.runWithTenantContext(context.companyId, async () => {
   const itemId = await getItemId(context.companyId, "COKE-500");
   const runId = crypto.randomUUID().replace(/-/g, "");
   const today = new Date().toISOString().slice(0, 10);
@@ -289,4 +290,5 @@ test("P2 business outcome: lead to quote to order to delivery to invoice to rece
   });
   assert.equal(targetRows.length, 1);
   assert.ok(Number(targetRows[0].credit_note_count) >= 1);
+  });
 });

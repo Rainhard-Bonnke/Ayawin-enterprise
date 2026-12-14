@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
     "db:migrate": "node scripts/migrate-db.cjs",
+    "db:roles": "node scripts/provision-db-roles.cjs",
     "db:maintain": "node scripts/maintain-db.cjs",
     "db:legacy-audit": "node scripts/audit-legacy-data.cjs",
     "db:import-certified-products": "node scripts/import-certified-products.cjs",

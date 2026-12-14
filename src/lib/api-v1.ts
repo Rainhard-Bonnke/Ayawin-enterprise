@@ -2111,6 +2111,14 @@ export const v1Api = {
       apiV1Fetch<Record<string, unknown>[]>("/hr/recruitment/vacancies", { signal }, token),
     recruitmentCandidates: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/hr/recruitment/candidates", { signal }, token),
+    recruitmentInterviews: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/recruitment/interviews", { signal }, token),
+    createRecruitmentInterview: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/recruitment/interviews", { method: "POST", body: JSON.stringify(body) }, token),
+    recruitmentOffers: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/recruitment/offers", { signal }, token),
+    createRecruitmentOffer: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/recruitment/offers", { method: "POST", body: JSON.stringify(body) }, token),
     convertCandidate: (token: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         "/hr/recruitment/convert-candidate",
@@ -2174,6 +2182,14 @@ export const v1Api = {
       apiV1Fetch<Record<string, unknown>>("/hr/shifts", { method: "POST", body: JSON.stringify(body) }, token),
     createHrRoster: (token: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>("/hr/rosters", { method: "POST", body: JSON.stringify(body) }, token),
+    hrRosters: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/rosters", { signal }, token),
+    hrTimesheets: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/timesheets", { signal }, token),
+    createHrTimesheet: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/timesheets", { method: "POST", body: JSON.stringify(body) }, token),
+    approveHrTimesheet: (token: string, id: string, decision: "approved" | "rejected") =>
+      apiV1Fetch<Record<string, unknown>>(`/hr/timesheets/${id}/approve`, { method: "POST", body: JSON.stringify({ decision }) }, token),
     hrOvertimeRequests: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/hr/overtime-requests", { signal }, token),
     createHrOvertimeRequest: (token: string, body: Record<string, unknown>) =>
@@ -2202,6 +2218,10 @@ export const v1Api = {
       apiV1Fetch<Record<string, unknown>>("/hr/benefits/claims", { method: "POST", body: JSON.stringify(body) }, token),
     hrReportsSummary: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>>("/hr/reports/summary", { signal }, token),
+    hrGrievances: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/hr/grievances", { signal }, token),
+    createHrGrievance: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/hr/grievances", { method: "POST", body: JSON.stringify(body) }, token),
     createFutureEvent: (token: string, body: Record<string, unknown>) =>
       apiV1Fetch<Record<string, unknown>>(
         "/hr/future-events",
@@ -2230,6 +2250,10 @@ export const v1Api = {
       ),
     payrollRuns: (token: string, signal?: AbortSignal) =>
       apiV1Fetch<Record<string, unknown>[]>("/payroll/runs", { signal }, token),
+    payrollLoans: (token: string, signal?: AbortSignal) =>
+      apiV1Fetch<Record<string, unknown>[]>("/payroll/loans", { signal }, token),
+    createPayrollLoan: (token: string, body: Record<string, unknown>) =>
+      apiV1Fetch<Record<string, unknown>>("/payroll/loans", { method: "POST", body: JSON.stringify(body) }, token),
     createPayrollRun: (token: string, payrollMonth: string) =>
       apiV1Fetch<Record<string, unknown>>(
         "/payroll/runs",

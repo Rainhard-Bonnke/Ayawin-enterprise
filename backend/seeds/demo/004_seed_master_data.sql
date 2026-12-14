@@ -121,7 +121,11 @@ WHERE c.code = 'MARTIN'
 INSERT INTO erp_customers (company_id, payment_terms_id, currency_code, customer_code, name, tax_id, email, city, credit_limit, customer_type)
 SELECT c.id, pt.id, 'KES', v.code, v.name, v.tax_id, v.email, v.city, v.credit_lim, v.ctype
 FROM erp_companies c
-JOIN erp_payment_terms pt ON pt.company_id = c.id AND pt.code = 'NET30'
+JOIN LATERAL (
+  SELECT id FROM erp_payment_terms
+  WHERE company_id=c.id AND code='NET30'
+  ORDER BY id LIMIT 1
+) pt ON TRUE
 CROSS JOIN (VALUES
   ('C001', 'Brew Bistro Westlands', 'P051234567A', 'orders@brewbistro.co.ke', 'Nairobi', 500000, 'Bar/Restaurant'),
   ('C002', 'Naivas Supermarket Karen', 'P051234568B', 'procurement@naivas.co.ke', 'Nairobi', 2000000, 'Supermarket'),
@@ -134,7 +138,11 @@ WHERE c.code = 'MARTIN'
 INSERT INTO erp_vendors (company_id, payment_terms_id, currency_code, vendor_code, name, tax_id, email, credit_limit)
 SELECT c.id, pt.id, 'KES', v.code, v.name, v.tax_id, v.email, v.credit_lim
 FROM erp_companies c
-JOIN erp_payment_terms pt ON pt.company_id = c.id AND pt.code = 'NET30'
+JOIN LATERAL (
+  SELECT id FROM erp_payment_terms
+  WHERE company_id=c.id AND code='NET30'
+  ORDER BY id LIMIT 1
+) pt ON TRUE
 CROSS JOIN (VALUES
   ('V001', 'East African Breweries Ltd', 'P051000001A', 'trade@eabl.com', 10000000),
   ('V002', 'Coca-Cola Beverages Africa', 'P051000004D', 'kenya@ccba.africa', 6000000),

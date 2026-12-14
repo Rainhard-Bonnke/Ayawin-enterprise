@@ -21,6 +21,62 @@ async function getTestContext() {
   if (!adminEmail) throw new Error("E2E setup requires ADMIN_EMAIL and ADMIN_PASSWORD");
 
   const company = await pool.query(`SELECT id FROM erp_companies WHERE code = 'MARTIN' LIMIT 1`);
+  if (!company.rows[0]) throw new Error("Demo company MARTIN must exist");
+  return pool.runWithTenantContext(company.rows[0].id, async () => {
+  const existingYear = await pool.query(
+    `SELECT id FROM erp_fiscal_years WHERE company_id=$1 AND is_closed=FALSE AND is_deleted=FALSE ORDER BY start_date DESC LIMIT 1`,
+    [company.rows[0].id],
+  );
+  let fiscalYearId = existingYear.rows[0]?.id;
+  if (!fiscalYearId) {
+    const yearLabel = `E2E-${new Date().getFullYear()}`;
+    const year = await pool.query(
+      `INSERT INTO erp_fiscal_years (company_id,year_label,start_date,end_date)
+       VALUES ($1,$2,$3,$4) ON CONFLICT (company_id,year_label) DO UPDATE SET is_closed=FALSE
+       RETURNING id`,
+      [company.rows[0].id, yearLabel, `${new Date().getFullYear()}-01-01`, `${new Date().getFullYear()}-12-31`],
+    );
+    fiscalYearId = year.rows[0].id;
+  }
+  await pool.query(
+    `INSERT INTO erp_fiscal_periods
+       (company_id,fiscal_year_id,period_no,name,start_date,end_date,status)
+     SELECT $1,$2,EXTRACT(MONTH FROM month_start)::int,
+            TO_CHAR(month_start,'Month YYYY'),month_start,
+            (month_start + INTERVAL '1 month - 1 day')::date,'open'
+     FROM generate_series(
+      date_trunc('year', CURRENT_DATE),
+      date_trunc('year', CURRENT_DATE) + INTERVAL '11 months',
+      INTERVAL '1 month'
+     ) AS month_start
+     WHERE NOT EXISTS (
+       SELECT 1 FROM erp_fiscal_periods fp
+       WHERE fp.company_id=$1 AND fp.fiscal_year_id=$2
+          AND fp.period_no=EXTRACT(MONTH FROM month_start)::int
+     )`,
+    [company.rows[0].id, fiscalYearId],
+  );
+  await pool.query(
+    `INSERT INTO erp_fiscal_years (company_id,year_label,start_date,end_date,is_closed)
+     SELECT $1,'P8-PAYROLL-2099','2099-01-01','2099-12-31',FALSE
+     WHERE NOT EXISTS (
+       SELECT 1 FROM erp_fiscal_years
+       WHERE company_id=$1 AND year_label='P8-PAYROLL-2099'
+     )`,
+    [company.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO erp_fiscal_periods
+       (company_id,fiscal_year_id,period_no,name,start_date,end_date,status)
+     SELECT $1,y.id,1,'January 2099','2099-01-01','2099-01-31','open'
+     FROM erp_fiscal_years y
+     WHERE y.company_id=$1 AND y.year_label='P8-PAYROLL-2099'
+       AND NOT EXISTS (
+         SELECT 1 FROM erp_fiscal_periods p
+         WHERE p.company_id=$1 AND p.fiscal_year_id=y.id AND p.period_no=1
+       )`,
+    [company.rows[0].id],
+  );
   const user = await pool.query(
     `SELECT id, email FROM erp_users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
     [adminEmail],
@@ -121,9 +177,11 @@ async function getTestContext() {
     `UPDATE erp_system_settings SET setting_value='36500'::jsonb
      WHERE company_id=$1 AND category='sales' AND setting_key='overdue_block_days'`, [cachedContext.companyId]);
   return cachedContext;
+  });
 }
 
 async function getVendorId(companyId, code = "V001") {
+  return pool.runWithTenantContext(companyId, async () => {
   const result = await pool.query(
     `INSERT INTO erp_vendors (
        company_id, payment_terms_id, currency_code, vendor_code, name, is_active, is_deleted
@@ -141,9 +199,11 @@ async function getVendorId(companyId, code = "V001") {
   );
   if (!result.rowCount) throw new Error("Unable to create the E2E supplier fixture");
   return result.rows[0].id;
+  });
 }
 
 async function getCustomerId(companyId, code = "C001") {
+  return pool.runWithTenantContext(companyId, async () => {
   const existing = await pool.query(
     `SELECT id FROM erp_customers
      WHERE company_id = $1 AND customer_code = $2 AND is_active = TRUE AND is_deleted = FALSE`,
@@ -179,14 +239,17 @@ async function getCustomerId(companyId, code = "C001") {
     ]);
   }
   return customerId;
+  });
 }
 
 async function getItemId(companyId, sku = "TSK-500") {
-  const r = await pool.query("SELECT id FROM erp_items WHERE company_id = $1 AND item_code = $2", [
-    companyId,
-    sku,
-  ]);
-  return r.rows[0].id;
+  return pool.runWithTenantContext(companyId, async () => {
+    const r = await pool.query("SELECT id FROM erp_items WHERE company_id = $1 AND item_code = $2", [
+      companyId,
+      sku,
+    ]);
+    return r.rows[0].id;
+  });
 }
 
 module.exports = { getTestContext, getVendorId, getCustomerId, getItemId, pool };

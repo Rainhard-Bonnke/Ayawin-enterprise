@@ -26,6 +26,10 @@ import { v1Api } from "@/lib/api-v1";
 import { toast } from "sonner";
 import type { PayrollRemittance, PayrollRun, PayslipRow } from "@/lib/api-types";
 import { useHrPayrollActions } from "./hooks/useHrPayrollActions";
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAction, useList } from "@/lib/queryHooks";
 
 type PayrollTabProps = {
   token: string | null;
@@ -51,8 +55,28 @@ export function PayrollTab({
   loadPayroll,
 }: PayrollTabProps) {
   const actions = useHrPayrollActions(token ?? "", selectedRun?.id);
+  const [loanEmployee, setLoanEmployee] = useState("");
+  const [loanType, setLoanType] = useState("loan");
+  const [principal, setPrincipal] = useState("0");
+  const [monthly, setMonthly] = useState("0");
+  const loans = useList(["hr","payroll-loans"], ({signal}) => v1Api.hr.payrollLoans(token!, signal), {enabled:Boolean(token)});
+  const createLoan = useAction({ mutationFn: () => v1Api.hr.createPayrollLoan(token!, {
+    employee_id: loanEmployee,
+    loan_type: loanType,
+    principal_amount: Number(principal),
+    monthly_deduction: Number(monthly),
+  })});
   return (
     <TabsContent value="payroll" className="mt-4">
+      <Card className="mb-4">
+        <CardContent className="flex flex-wrap items-end gap-3 p-4">
+          <div><Label htmlFor="loan-employee">Employee ID</Label><Input id="loan-employee" value={loanEmployee} onChange={(event)=>setLoanEmployee(event.target.value)} /></div>
+          <div><Label htmlFor="loan-type">Loan type</Label><Input id="loan-type" value={loanType} onChange={(event)=>setLoanType(event.target.value)} /></div>
+          <div><Label htmlFor="loan-principal">Principal</Label><Input id="loan-principal" type="number" value={principal} onChange={(event)=>setPrincipal(event.target.value)} /></div>
+          <div><Label htmlFor="loan-monthly">Monthly deduction</Label><Input id="loan-monthly" type="number" value={monthly} onChange={(event)=>setMonthly(event.target.value)} /></div>
+          <Button type="button" disabled={!token || createLoan.isPending} onClick={async()=>{try{await createLoan.mutateAsync();await loans.refetch();toast.success("Loan or deduction saved")}catch(error){toast.error(error instanceof Error?error.message:"Unable to save loan")}}}>Save loan/deduction</Button>
+        </CardContent>
+      </Card>
       <Card>
         <CardContent className="p-4">
           <div className="mb-3 flex items-center justify-between">

@@ -1661,6 +1661,43 @@ router.post("/recruitment/candidates", requirePermission("hr.create"), async (re
   return res.status(201).json(result.rows[0]);
 });
 
+router.get("/recruitment/interviews", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT i.*, c.first_name, c.last_name, c.email
+     FROM erp_candidate_interviews i
+     JOIN erp_candidates c ON c.id=i.candidate_id AND c.company_id=i.company_id
+     WHERE i.company_id=$1 ORDER BY i.scheduled_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/recruitment/interviews", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.candidate_id || !req.body?.scheduled_at) {
+    return res.status(400).json({ error: "Candidate and interview schedule are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_candidate_interviews
+     (company_id,candidate_id,scheduled_at,stage,mode,panel_notes,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.user.company_id, req.body.candidate_id, req.body.scheduled_at,
+      req.body.stage || "screening", req.body.mode || "in_person",
+      req.body.panel_notes || null, req.body.status || "scheduled", req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.get("/recruitment/offers", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT o.*, c.first_name, c.last_name, c.email
+     FROM erp_candidate_offers o
+     JOIN erp_candidates c ON c.id=o.candidate_id AND c.company_id=o.company_id
+     WHERE o.company_id=$1 ORDER BY o.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
 router.post("/recruitment/offers", requirePermission("hr.create"), async (req, res) => {
   const payload = req.body || {};
   if (!payload.candidate_id || !payload.offer_no) return res.status(400).json({ error: "Candidate and offer number are required" });
@@ -1782,6 +1819,71 @@ router.post("/rosters", requirePermission("hr.create"), async (req, res) => {
       req.body.status||"scheduled",req.user.id],
   );
   return res.status(201).json(result.rows[0]);
+});
+
+router.get("/rosters", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT r.*, e.employee_code, e.first_name, e.last_name, s.shift_code, s.name AS shift_name
+     FROM erp_hr_rosters r
+     JOIN erp_employees e ON e.id=r.employee_id AND e.company_id=r.company_id
+     JOIN erp_hr_shifts s ON s.id=r.shift_id AND s.company_id=r.company_id
+     WHERE r.company_id=$1 ORDER BY r.roster_date DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.patch("/rosters/:id", requirePermission("hr.edit"), async (req, res) => {
+  const status = String(req.body?.status || "").trim();
+  if (!["scheduled","confirmed","cancelled","completed"].includes(status)) {
+    return res.status(400).json({ error: "Invalid roster status" });
+  }
+  const result = await pool.query(
+    `UPDATE erp_hr_rosters SET status=$3, updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`,
+    [req.params.id, req.user.company_id, status],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Roster not found" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/timesheets", requirePermission("hr.view"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT t.*, e.employee_code, e.first_name, e.last_name
+     FROM erp_hr_timesheets t
+     JOIN erp_employees e ON e.id=t.employee_id AND e.company_id=t.company_id
+     WHERE t.company_id=$1 ORDER BY t.period_end DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/timesheets", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.employee_id || !req.body?.period_start || !req.body?.period_end) {
+    return res.status(400).json({ error: "Employee and period are required" });
+  }
+  const result = await pool.query(
+    `INSERT INTO erp_hr_timesheets
+     (company_id,employee_id,period_start,period_end,hours_worked,overtime_hours,status,created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,'submitted',$7)
+     ON CONFLICT DO NOTHING
+     RETURNING *`,
+    [req.user.company_id, req.body.employee_id, req.body.period_start, req.body.period_end,
+      Number(req.body.hours_worked || 0), Number(req.body.overtime_hours || 0), req.user.id],
+  );
+  if (!result.rowCount) return res.status(409).json({ error: "Timesheet could not be created" });
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/timesheets/:id/approve", requirePermission("hr.approve"), async (req, res) => {
+  const status = String(req.body?.decision || "approved");
+  if (!["approved","rejected"].includes(status)) return res.status(400).json({ error: "Decision must be approved or rejected" });
+  const result = await pool.query(
+    `UPDATE erp_hr_timesheets SET status=$3,approved_by=$4,approved_at=NOW()
+     WHERE id=$1 AND company_id=$2 AND status='submitted' RETURNING *`,
+    [req.params.id, req.user.company_id, status, req.user.id],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Timesheet not awaiting approval" });
+  return res.json(result.rows[0]);
 });
 
 router.get("/overtime-requests", requirePermission("hr.view"), async (req, res) => {
@@ -1940,6 +2042,50 @@ router.post("/discipline/cases/:id/outcome", requirePermission("hr.approve"), as
       Number(req.body.warning_level||0),req.body.warning_expires_at||null],
   );
   if (!result.rowCount) return res.status(404).json({ error: "Discipline case not found" });
+  return res.json(result.rows[0]);
+});
+
+router.get("/grievances", requirePermission("hr.approve"), async (req, res) => {
+  const result = await pool.query(
+    `SELECT g.*, e.employee_code, e.first_name, e.last_name
+     FROM erp_grievances g
+     JOIN erp_employees e ON e.id=g.employee_id AND e.company_id=g.company_id
+     WHERE g.company_id=$1 ORDER BY g.created_at DESC`,
+    [req.user.company_id],
+  );
+  return res.json(result.rows);
+});
+
+router.post("/grievances", requirePermission("hr.create"), async (req, res) => {
+  if (!req.body?.employee_id || !String(req.body?.subject || "").trim()) {
+    return res.status(400).json({ error: "Employee and subject are required" });
+  }
+  const count = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM erp_grievances WHERE company_id=$1",
+    [req.user.company_id],
+  );
+  const grievanceNo = `GRV-${new Date().getFullYear()}-${String(Number(count.rows[0].count)+1).padStart(5,"0")}`;
+  const result = await pool.query(
+    `INSERT INTO erp_grievances
+     (company_id,grievance_no,employee_id,subject,description,status,assigned_to,created_by)
+     VALUES ($1,$2,$3,$4,$5,'open',$6,$7) RETURNING *`,
+    [req.user.company_id, grievanceNo, req.body.employee_id, String(req.body.subject).trim(),
+      req.body.description || null, req.body.assigned_to || null, req.user.id],
+  );
+  return res.status(201).json(result.rows[0]);
+});
+
+router.post("/grievances/:id/status", requirePermission("hr.approve"), async (req, res) => {
+  const status = String(req.body?.status || "");
+  if (!["open","investigation","hearing","resolved","closed"].includes(status)) {
+    return res.status(400).json({ error: "Invalid grievance status" });
+  }
+  const result = await pool.query(
+    `UPDATE erp_grievances SET status=$3, assigned_to=COALESCE($4,assigned_to)
+     WHERE id=$1 AND company_id=$2 RETURNING *`,
+    [req.params.id, req.user.company_id, status, req.body.assigned_to || null],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Grievance not found" });
   return res.json(result.rows[0]);
 });
 

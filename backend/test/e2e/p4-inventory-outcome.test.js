@@ -9,6 +9,7 @@ const approval = require("../../src/services/approvalWorkflowService");
 
 test("P4 inventory outcome: transfer shortage, stocktake variance, expiry action, reorder and valuation", async () => {
   const context = await getTestContext();
+  await pool.runWithTenantContext(context.companyId, async () => {
   const itemId = await getItemId(context.companyId, "COKE-500");
   const vendorId = await getVendorId(context.companyId, `P4-${crypto.randomUUID().slice(0,8)}`);
   const suffix = crypto.randomUUID().slice(0,8).toUpperCase();
@@ -135,4 +136,5 @@ test("P4 inventory outcome: transfer shortage, stocktake variance, expiry action
   assert.equal(valuation.as_of, asOf);
   assert.equal(valuation.stock_value - valuation.gl_value, valuation.variance);
   assert.ok(Number.isFinite(Number(valuation.variance)));
+  });
 });

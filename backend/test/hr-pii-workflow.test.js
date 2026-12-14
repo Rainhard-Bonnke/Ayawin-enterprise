@@ -48,12 +48,12 @@ test("hire encrypts employee identifiers and every privileged PII read is audite
     assert.equal(hire.status, 201, JSON.stringify(hired));
     employeeId = hired.id;
 
-    const stored = await pool.query(
+    const stored = await pool.runWithTenantContext(user.company_id, () => pool.query(
       `SELECT id_number,tax_pin,bank_account_no,national_id_encrypted,kra_pin_encrypted,
               nssf_number_encrypted,sha_number_encrypted,bank_account_no_encrypted
        FROM erp_employees WHERE id=$1 AND company_id=$2`,
       [employeeId, user.company_id],
-    );
+    ));
     assert.equal(stored.rows[0].id_number, null);
     assert.equal(stored.rows[0].tax_pin, null);
     assert.equal(stored.rows[0].bank_account_no, null);
@@ -82,20 +82,22 @@ test("hire encrypts employee identifiers and every privileged PII read is audite
     assert.equal(pii.sha_number, shaNumber);
     assert.equal(pii.bank_account_no, bankAccount);
 
-    const accessLog = await pool.query(
+    const accessLog = await pool.runWithTenantContext(user.company_id, () => pool.query(
       `SELECT COUNT(*)::int AS count FROM erp_employee_pii_access_log
        WHERE employee_id=$1 AND accessed_by=$2 AND purpose=$3`,
       [employeeId, user.id, "Payroll verification test"],
-    );
+    ));
     assert.equal(accessLog.rows[0].count, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (employeeId) {
-      await pool.query("DELETE FROM erp_employee_pii_access_log WHERE employee_id=$1", [employeeId]);
-      await pool.query("DELETE FROM erp_employee_lifecycle_events WHERE employee_id=$1", [employeeId]);
-      await pool.query("DELETE FROM erp_employee_contracts WHERE employee_id=$1", [employeeId]);
-      await pool.query("DELETE FROM erp_employee_onboarding WHERE employee_id=$1", [employeeId]);
-      await pool.query("DELETE FROM erp_employees WHERE id=$1", [employeeId]);
+      await pool.runWithTenantContext(user.company_id, async () => {
+        await pool.query("DELETE FROM erp_employee_pii_access_log WHERE employee_id=$1", [employeeId]);
+        await pool.query("DELETE FROM erp_employee_lifecycle_events WHERE employee_id=$1", [employeeId]);
+        await pool.query("DELETE FROM erp_employee_contracts WHERE employee_id=$1", [employeeId]);
+        await pool.query("DELETE FROM erp_employee_onboarding WHERE employee_id=$1", [employeeId]);
+        await pool.query("DELETE FROM erp_employees WHERE id=$1", [employeeId]);
+      });
     }
   }
 });

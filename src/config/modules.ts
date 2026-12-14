@@ -155,7 +155,7 @@ const registryDefinitions: readonly ModuleDefinitionInput[] = [
         ["create", "edit", "approve"],
         [
           "pick_list",
-          "load_dispatch_sheet",
+          "load_sheet",
           "delivery_note",
           "proof_of_delivery",
           "route_settlement_sheet",

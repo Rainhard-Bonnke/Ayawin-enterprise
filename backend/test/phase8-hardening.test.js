@@ -41,7 +41,13 @@ test("migrations remove the retired legacy business tables", async (t) => {
   }
 });
 
-test("legacy cleanup refuses a partial schema without a product source", async () => {
+test("legacy cleanup refuses a partial schema without a product source", async (t) => {
+  const role = await pool.query(
+    "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+  );
+  if (!role.rows[0]?.rolsuper && !role.rows[0]?.rolbypassrls) {
+    return t.skip("Migration-owner test: restricted runtime role cannot create legacy schema objects");
+  }
   const migration = await require("node:fs/promises").readFile(
     require("node:path").resolve(__dirname, "..", "migrations", "091_remove_empty_legacy_schema.sql"),
     "utf8",
@@ -81,7 +87,13 @@ test("migration dry-run reports pending files without mutating schema state", as
   }
 });
 
-test("migration runner accepts and repairs the approved 063 checksum correction", async () => {
+test("migration runner accepts and repairs the approved 063 checksum correction", async (t) => {
+  const role = await pool.query(
+    "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+  );
+  if (!role.rows[0]?.rolsuper && !role.rows[0]?.rolbypassrls) {
+    return t.skip("Migration-owner test: restricted runtime role cannot mutate migration ledger");
+  }
   const { runMigrations, checksumForSql } = require("../src/migrate");
   const migrationName = "063_numbered_document_void_guards.sql";
   const previousChecksum = "d89b5cba9be436e7dc104a0f8b5aa7f8f5b889e5f64850e9e686886d6c3f398d";

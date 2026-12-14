@@ -30,6 +30,8 @@ jobs:
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
       DATABASE_DB: ayawin_enterprise
+      DATABASE_APP_PASSWORD: ci-application-role-password-is-at-least-32-chars
+      DATABASE_WORKER_PASSWORD: ci-worker-role-password-is-independent-32-chars
       NODE_ENV: test
       JWT_SECRET: ci-jwt-secret-for-automated-tests-32-chars-minimum
       DOC_VERIFY_SECRET: ci-document-verification-secret-32-chars-minimum
@@ -105,10 +107,21 @@ jobs:
         run: npm run test:e2e:frontend
 
       - name: Apply database migrations (advisory-locked job)
+        env:
+          DATABASE_ROLE: migrations
         run: npm run db:migrate
         working-directory: backend
 
+      - name: Provision restricted database roles
+        env:
+          DATABASE_ROLE: migrations
+        run: npm run db:roles
+        working-directory: backend
+
       - name: Run backend unit tests
+        env:
+          DATABASE_APP_USER: ayawin_app
+          DATABASE_APP_PASSWORD: ${{ env.DATABASE_APP_PASSWORD }}
         run: npm test
         working-directory: backend
 
@@ -127,6 +140,9 @@ jobs:
         working-directory: backend
 
       - name: Run all backend e2e tests
+        env:
+          DATABASE_APP_USER: ayawin_app
+          DATABASE_APP_PASSWORD: ${{ env.DATABASE_APP_PASSWORD }}
         run: npm run test:e2e
         working-directory: backend
 

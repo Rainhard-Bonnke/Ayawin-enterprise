@@ -1,7 +1,8 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
 const path = require("path");
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const mpesa = require("../src/services/mpesaService");
 const { getMpesaProvider } = require("../src/services/mpesaProvider");
 const pool = require("../src/db");
@@ -36,16 +37,19 @@ function loadAdapter() {
 
 async function run() {
   const adapter = loadAdapter();
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "mpesa-outbox", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
 
   while (!stopping) {
     try {
-      const initiated = await mpesa.runMpesaInitiationBatch({ adapter, limit: batchSize });
-      const verified = await mpesa.runMpesaCallbackBatch({ adapter, limit: batchSize });
-      if (initiated.processed || verified.processed) {
-        console.log(JSON.stringify({ initiated, verified }));
-      }
+      await pool.runWithSystemContext("mpesa-outbox-worker", async () => {
+        const initiated = await mpesa.runMpesaInitiationBatch({ adapter, limit: batchSize });
+        const verified = await mpesa.runMpesaCallbackBatch({ adapter, limit: batchSize });
+        if (initiated.processed || verified.processed) {
+          console.log(JSON.stringify({ initiated, verified }));
+        }
+      });
     } catch (error) {
       console.error(`M-Pesa worker batch failed: ${error.message}`);
     }

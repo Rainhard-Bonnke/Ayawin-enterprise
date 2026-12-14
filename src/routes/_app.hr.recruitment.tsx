@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PlannedModulePage } from "@/components/PlannedModulePage";
+import { Navigate } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_app/hr/recruitment")({
-  component: () => <PlannedModulePage route="/hr/recruitment" description="Track requisitions, candidates, and hiring decisions." parentRoute="/hr" />,
+  component: RecruitmentRoute,
 });
+
+function RecruitmentRoute() {
+  return <Navigate to="/hr" search={{ tab: "recruitment" }} replace />;
+}

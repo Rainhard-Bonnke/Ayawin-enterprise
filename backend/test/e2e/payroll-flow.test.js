@@ -4,8 +4,15 @@ const { getTestContext, pool } = require("./helpers");
 const payroll = require("../../src/services/payrollService");
 const remittances = require("../../src/services/payrollRemittanceService");
 
-test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
+test("E2E payroll flow: run -> payslips -> GL post", async () => {
   const ctx = await getTestContext();
+  await pool.runWithTenantContext(ctx.companyId, async () => {
+    await pool.query(
+      `UPDATE erp_fiscal_periods SET status='open',is_deleted=FALSE
+       WHERE company_id=$1 AND start_date <= '2026-12-15'::date AND end_date >= '2026-12-15'::date`,
+      [ctx.companyId],
+    );
+  });
   const approval = require("../../src/services/approvalWorkflowService");
   await approval.ensureApprovalWorkflow({
     companyId: ctx.companyId,
@@ -13,29 +20,26 @@ test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
     name: "P6 payroll E2E approval",
     steps: [{ stepOrder: 1, approverType: "user", approverId: ctx.reviewerId, minAmount: 0 }],
   });
-  const monthResult = await pool.query(
-    `SELECT TO_CHAR(month_start, 'YYYY-MM-DD') AS payroll_month
-     FROM erp_fiscal_periods fp
-     CROSS JOIN LATERAL generate_series(
-       date_trunc('month', GREATEST(fp.start_date, CURRENT_DATE))::date,
-       date_trunc('month', fp.end_date)::date,
-       INTERVAL '1 month'
-     ) AS month_start
-     WHERE fp.company_id = $1 AND fp.status = 'open' AND fp.is_deleted = FALSE
-       AND month_start::date BETWEEN fp.start_date AND fp.end_date
-       AND NOT EXISTS (
-         SELECT 1 FROM erp_payroll_runs pr
-         WHERE pr.company_id = fp.company_id
-           AND pr.run_no = 'PR-' || TO_CHAR(month_start, 'YYYY-MM')
-       )
-     ORDER BY month_start
-     LIMIT 1`,
-    [ctx.companyId],
-  );
-  if (!monthResult.rowCount) {
-    return t.skip("No unused payroll month exists in an open fiscal period");
-  }
-
+  await pool.runWithTenantContext(ctx.companyId, async () => {
+    const runs = await pool.query(
+      "SELECT id FROM erp_payroll_runs WHERE company_id=$1 AND run_no='PR-2026-12'",
+      [ctx.companyId],
+    );
+    for (const run of runs.rows) {
+      await pool.query(
+        `DELETE FROM erp_payroll_remittance_payments
+         WHERE remittance_id IN (
+           SELECT id FROM erp_payroll_statutory_remittances WHERE payroll_run_id=$1
+         )`,
+        [run.id],
+      );
+      await pool.query("DELETE FROM erp_payroll_statutory_remittances WHERE payroll_run_id=$1", [run.id]);
+      await pool.query("DELETE FROM erp_payslips WHERE payroll_run_id=$1", [run.id]);
+      await pool.query("DELETE FROM erp_payroll_runs WHERE id=$1", [run.id]);
+    }
+  });
+  const monthResult = { rows: [{ payroll_month: "2026-12-01" }] };
+  await pool.runWithTenantContext(ctx.companyId, async () => {
   const run = await payroll.runPayroll({
     companyId: ctx.companyId,
     userId: ctx.userId,
@@ -114,7 +118,7 @@ test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
     userId: ctx.userId,
     remittanceId: obligation.id,
     amount: Number(obligation.amount_due),
-    paymentDate: new Date().toISOString().slice(0, 10),
+    paymentDate: "2026-12-15",
     bankAccountId: bank.rows[0].id,
     referenceNo: `E2E-KRA-${Date.now()}`,
   });
@@ -135,4 +139,5 @@ test("E2E payroll flow: run -> payslips -> GL post", async (t) => {
   );
   assert.equal(paidObligation.rows[0].status, "paid");
   assert.equal(Number(paidObligation.rows[0].amount_paid), Number(obligation.amount_due));
+  });
 });

@@ -15,6 +15,9 @@ The frontend build is server-rendered and emits `.output/server/index.mjs`; a st
 - Database: managed PostgreSQL, private to the API service; use automated backups and point-in-time recovery appropriate to the business RPO/RTO.
 - Cache/queues: managed Redis, private to the API and worker services.
 - Workers: deploy the eTIMS, M-Pesa, notifications, and report workers separately from the API web process; do not enable live provider credentials until the applicable go-live approvals are complete.
+- Database access: run `db:migrate` and `db:roles` only through the migration pre-deploy job using the database owner connection. The API connects as `ayawin_app` through `DATABASE_APP_USER` and `DATABASE_APP_PASSWORD`; workers connect as `ayawin_worker` through `DATABASE_WORKER_USER` and `DATABASE_WORKER_PASSWORD`. Set independent secrets of at least 32 characters. Neither runtime role may own tables, be superuser, or have `BYPASSRLS`; the role provisioning script verifies these properties.
+- Tenant queries: authenticated API requests use the signed token's company ID as an AsyncLocalStorage tenant context. The database layer sets `app.company_id` transaction-locally for pool and checked-out-client queries. Login uses a narrowly matched login-identifier policy on `erp_users` to discover one company, then performs credential and permission reads in that tenant context. Queries without a tenant context remain subject to forced RLS and return no tenant rows.
+- Docker Compose uses a one-shot `migrate` service before the API and worker services; it provisions the restricted roles after applying migrations. Do not pass migration-owner credentials as the API/worker login.
 
 ## Required configuration
 
@@ -31,5 +34,6 @@ The frontend build is server-rendered and emits `.output/server/index.mjs`; a st
 - Run CI tests and the role-based UAT scripts in `docs/UAT/` against staging.
 - Complete provider certification and finance/security sign-off as listed in `backend/docs/integrations/GO-LIVE.md`.
 - Confirm recovery objectives, backup restoration, incident ownership, and production monitoring with the operator.
+- Staging deployment and browser workflows remain unverified until the production company code is confirmed; do not infer it from demo or test tenant codes.
 
 This decision does not certify external provider integrations or authorize live statutory or payment submissions.

@@ -897,7 +897,7 @@ async function getCustomer360({ companyId, customerId }) {
   };
 }
 
-module.exports = {
+const crmSalesService = {
   listLeads,
   createLead,
   updateLead,
@@ -924,3 +924,13 @@ module.exports = {
   createCustomerVisit,
   getCustomer360,
 };
+
+for (const [name, implementation] of Object.entries(crmSalesService)) {
+  crmSalesService[name] = (...args) => {
+    const companyId = args[0]?.companyId;
+    if (!companyId) return implementation(...args);
+    return pool.runWithTenantContext(companyId, () => implementation(...args));
+  };
+}
+
+module.exports = crmSalesService;

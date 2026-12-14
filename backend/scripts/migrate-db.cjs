@@ -1,4 +1,5 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "migrations";
 
 const pool = require("../src/db");
 const { ensureErpAdminPassword } = require("../src/erpBootstrap");

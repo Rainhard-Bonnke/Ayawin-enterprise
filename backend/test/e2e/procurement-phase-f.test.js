@@ -7,6 +7,7 @@ const approval = { getApprovalRequestForDocument, applyApprovalActionById };
 
 test("RFQ workflow awards a supplier and converts to a purchase order", async () => {
   const context = await getTestContext();
+  await pool.runWithTenantContext(context.companyId, async () => {
   const item = await pool.query(
     `INSERT INTO erp_items (company_id, item_code, name, is_active, is_purchasable, created_by)
      VALUES ($1, $2, $3, TRUE, TRUE, $4)
@@ -18,7 +19,7 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
     userId: context.userId,
     branchId: null,
     lines: [{ item_id: item.rows[0].id, quantity: 10, estimated_unit_cost: 100 }],
-  });
+    });
   const requisitionApproval = await approval.getApprovalRequestForDocument({
     companyId: context.companyId,
     documentType: "procurement.requisition",
@@ -121,10 +122,12 @@ test("RFQ workflow awards a supplier and converts to a purchase order", async ()
   });
   assert.ok(po.id);
   assert.equal(po.vendor_id, vendorThree.rows[0].id);
+  });
 });
 
 test("PO amendment and purchase return flow preserve versioning and return credits", async () => {
   const context = await getTestContext();
+  await pool.runWithTenantContext(context.companyId, async () => {
   const item = await pool.query(
     `INSERT INTO erp_items (company_id, item_code, name, is_active, is_purchasable, created_by)
      VALUES ($1, $2, $3, TRUE, TRUE, $4)
@@ -192,4 +195,5 @@ test("PO amendment and purchase return flow preserve versioning and return credi
   });
   assert.equal(returned.status, "requested");
   assert.ok(Number(returned.total_amount) > 0);
+  });
 });

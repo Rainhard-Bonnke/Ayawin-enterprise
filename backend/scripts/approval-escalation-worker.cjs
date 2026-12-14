@@ -1,6 +1,7 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const { escalateOverdueApprovalRequests } = require("../src/services/approvalWorkflowService");
 const pool = require("../src/db");
 
@@ -21,11 +22,12 @@ async function runBatch() {
 }
 
 async function run() {
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "approval-escalation", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
   while (!stopping) {
     try {
-      const summary = await runBatch();
+      const summary = await pool.runWithSystemContext("approval-escalation-worker", runBatch);
       if (summary.escalated) console.log(JSON.stringify({ event: "approval_escalation_batch", ...summary }));
     } catch (error) {
       console.error(`Approval escalation batch failed: ${error.message}`);

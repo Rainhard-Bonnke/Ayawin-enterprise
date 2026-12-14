@@ -31,6 +31,7 @@ import { Route as AppFinancialReportingRouteImport } from './routes/_app.financi
 import { Route as AppFixedAssetsRouteImport } from './routes/_app.fixed-assets'
 import { Route as AppGoodsReceivedRouteImport } from './routes/_app.goods-received'
 import { Route as AppHrRouteImport } from './routes/_app.hr'
+import { Route as AppImportRouteImport } from './routes/_app.import'
 import { Route as AppInventoryRouteImport } from './routes/_app.inventory'
 import { Route as AppInventoryLotsRouteImport } from './routes/_app.inventory-lots'
 import { Route as AppInventoryMasterRouteImport } from './routes/_app.inventory-master'
@@ -62,7 +63,14 @@ import { Route as AppSuppliersRouteImport } from './routes/_app.suppliers'
 import { Route as AppTaxManagementRouteImport } from './routes/_app.tax-management'
 import { Route as AppTransfersRouteImport } from './routes/_app.transfers'
 import { Route as AppUsersRouteImport } from './routes/_app.users'
+import { Route as AppFinancePayrollAccountingRouteImport } from './routes/_app.finance.payroll-accounting'
+import { Route as AppHrBenefitsClaimsRouteImport } from './routes/_app.hr.benefits-claims'
+import { Route as AppHrDisciplineRouteImport } from './routes/_app.hr.discipline'
+import { Route as AppHrOrganizationRouteImport } from './routes/_app.hr.organization'
+import { Route as AppHrPerformanceRouteImport } from './routes/_app.hr.performance'
 import { Route as AppHrRecruitmentRouteImport } from './routes/_app.hr.recruitment'
+import { Route as AppHrReportsRouteImport } from './routes/_app.hr.reports'
+import { Route as AppHrTrainingRouteImport } from './routes/_app.hr.training'
 import { Route as AppPlatformApprovalsRouteImport } from './routes/_app.platform.approvals'
 import { Route as AppProcurementContractsTendersRouteImport } from './routes/_app.procurement.contracts-tenders'
 import { Route as AppProcurementRfqRouteImport } from './routes/_app.procurement.rfq'
@@ -178,6 +186,11 @@ const AppGoodsReceivedRoute = AppGoodsReceivedRouteImport.update({
 const AppHrRoute = AppHrRouteImport.update({
   id: '/hr',
   path: '/hr',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppImportRoute = AppImportRouteImport.update({
+  id: '/import',
+  path: '/import',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInventoryRoute = AppInventoryRouteImport.update({
@@ -335,9 +348,45 @@ const AppUsersRoute = AppUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AppRoute,
 } as any)
+const AppFinancePayrollAccountingRoute =
+  AppFinancePayrollAccountingRouteImport.update({
+    id: '/finance/payroll-accounting',
+    path: '/finance/payroll-accounting',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppHrBenefitsClaimsRoute = AppHrBenefitsClaimsRouteImport.update({
+  id: '/benefits-claims',
+  path: '/benefits-claims',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppHrDisciplineRoute = AppHrDisciplineRouteImport.update({
+  id: '/discipline',
+  path: '/discipline',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppHrOrganizationRoute = AppHrOrganizationRouteImport.update({
+  id: '/organization',
+  path: '/organization',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppHrPerformanceRoute = AppHrPerformanceRouteImport.update({
+  id: '/performance',
+  path: '/performance',
+  getParentRoute: () => AppHrRoute,
+} as any)
 const AppHrRecruitmentRoute = AppHrRecruitmentRouteImport.update({
   id: '/recruitment',
   path: '/recruitment',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppHrReportsRoute = AppHrReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => AppHrRoute,
+} as any)
+const AppHrTrainingRoute = AppHrTrainingRouteImport.update({
+  id: '/training',
+  path: '/training',
   getParentRoute: () => AppHrRoute,
 } as any)
 const AppPlatformApprovalsRoute = AppPlatformApprovalsRouteImport.update({
@@ -400,6 +449,7 @@ export interface FileRoutesByFullPath {
   '/fixed-assets': typeof AppFixedAssetsRoute
   '/goods-received': typeof AppGoodsReceivedRoute
   '/hr': typeof AppHrRouteWithChildren
+  '/import': typeof AppImportRoute
   '/inventory': typeof AppInventoryRoute
   '/inventory-lots': typeof AppInventoryLotsRoute
   '/inventory-master': typeof AppInventoryMasterRoute
@@ -431,7 +481,14 @@ export interface FileRoutesByFullPath {
   '/tax-management': typeof AppTaxManagementRoute
   '/transfers': typeof AppTransfersRoute
   '/users': typeof AppUsersRoute
+  '/finance/payroll-accounting': typeof AppFinancePayrollAccountingRoute
+  '/hr/benefits-claims': typeof AppHrBenefitsClaimsRoute
+  '/hr/discipline': typeof AppHrDisciplineRoute
+  '/hr/organization': typeof AppHrOrganizationRoute
+  '/hr/performance': typeof AppHrPerformanceRoute
   '/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/hr/reports': typeof AppHrReportsRoute
+  '/hr/training': typeof AppHrTrainingRoute
   '/platform/approvals': typeof AppPlatformApprovalsRoute
   '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
@@ -461,6 +518,7 @@ export interface FileRoutesByTo {
   '/fixed-assets': typeof AppFixedAssetsRoute
   '/goods-received': typeof AppGoodsReceivedRoute
   '/hr': typeof AppHrRouteWithChildren
+  '/import': typeof AppImportRoute
   '/inventory': typeof AppInventoryRoute
   '/inventory-lots': typeof AppInventoryLotsRoute
   '/inventory-master': typeof AppInventoryMasterRoute
@@ -493,7 +551,14 @@ export interface FileRoutesByTo {
   '/transfers': typeof AppTransfersRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
+  '/finance/payroll-accounting': typeof AppFinancePayrollAccountingRoute
+  '/hr/benefits-claims': typeof AppHrBenefitsClaimsRoute
+  '/hr/discipline': typeof AppHrDisciplineRoute
+  '/hr/organization': typeof AppHrOrganizationRoute
+  '/hr/performance': typeof AppHrPerformanceRoute
   '/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/hr/reports': typeof AppHrReportsRoute
+  '/hr/training': typeof AppHrTrainingRoute
   '/platform/approvals': typeof AppPlatformApprovalsRoute
   '/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/procurement/rfq': typeof AppProcurementRfqRoute
@@ -525,6 +590,7 @@ export interface FileRoutesById {
   '/_app/fixed-assets': typeof AppFixedAssetsRoute
   '/_app/goods-received': typeof AppGoodsReceivedRoute
   '/_app/hr': typeof AppHrRouteWithChildren
+  '/_app/import': typeof AppImportRoute
   '/_app/inventory': typeof AppInventoryRoute
   '/_app/inventory-lots': typeof AppInventoryLotsRoute
   '/_app/inventory-master': typeof AppInventoryMasterRoute
@@ -557,7 +623,14 @@ export interface FileRoutesById {
   '/_app/transfers': typeof AppTransfersRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/finance/payroll-accounting': typeof AppFinancePayrollAccountingRoute
+  '/_app/hr/benefits-claims': typeof AppHrBenefitsClaimsRoute
+  '/_app/hr/discipline': typeof AppHrDisciplineRoute
+  '/_app/hr/organization': typeof AppHrOrganizationRoute
+  '/_app/hr/performance': typeof AppHrPerformanceRoute
   '/_app/hr/recruitment': typeof AppHrRecruitmentRoute
+  '/_app/hr/reports': typeof AppHrReportsRoute
+  '/_app/hr/training': typeof AppHrTrainingRoute
   '/_app/platform/approvals': typeof AppPlatformApprovalsRoute
   '/_app/procurement/contracts-tenders': typeof AppProcurementContractsTendersRoute
   '/_app/procurement/rfq': typeof AppProcurementRfqRoute
@@ -590,6 +663,7 @@ export interface FileRouteTypes {
     | '/fixed-assets'
     | '/goods-received'
     | '/hr'
+    | '/import'
     | '/inventory'
     | '/inventory-lots'
     | '/inventory-master'
@@ -621,7 +695,14 @@ export interface FileRouteTypes {
     | '/tax-management'
     | '/transfers'
     | '/users'
+    | '/finance/payroll-accounting'
+    | '/hr/benefits-claims'
+    | '/hr/discipline'
+    | '/hr/organization'
+    | '/hr/performance'
     | '/hr/recruitment'
+    | '/hr/reports'
+    | '/hr/training'
     | '/platform/approvals'
     | '/procurement/contracts-tenders'
     | '/procurement/rfq'
@@ -651,6 +732,7 @@ export interface FileRouteTypes {
     | '/fixed-assets'
     | '/goods-received'
     | '/hr'
+    | '/import'
     | '/inventory'
     | '/inventory-lots'
     | '/inventory-master'
@@ -683,7 +765,14 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/'
+    | '/finance/payroll-accounting'
+    | '/hr/benefits-claims'
+    | '/hr/discipline'
+    | '/hr/organization'
+    | '/hr/performance'
     | '/hr/recruitment'
+    | '/hr/reports'
+    | '/hr/training'
     | '/platform/approvals'
     | '/procurement/contracts-tenders'
     | '/procurement/rfq'
@@ -714,6 +803,7 @@ export interface FileRouteTypes {
     | '/_app/fixed-assets'
     | '/_app/goods-received'
     | '/_app/hr'
+    | '/_app/import'
     | '/_app/inventory'
     | '/_app/inventory-lots'
     | '/_app/inventory-master'
@@ -746,7 +836,14 @@ export interface FileRouteTypes {
     | '/_app/transfers'
     | '/_app/users'
     | '/_app/'
+    | '/_app/finance/payroll-accounting'
+    | '/_app/hr/benefits-claims'
+    | '/_app/hr/discipline'
+    | '/_app/hr/organization'
+    | '/_app/hr/performance'
     | '/_app/hr/recruitment'
+    | '/_app/hr/reports'
+    | '/_app/hr/training'
     | '/_app/platform/approvals'
     | '/_app/procurement/contracts-tenders'
     | '/_app/procurement/rfq'
@@ -915,6 +1012,13 @@ declare module '@tanstack/react-router' {
       path: '/hr'
       fullPath: '/hr'
       preLoaderRoute: typeof AppHrRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/import': {
+      id: '/_app/import'
+      path: '/import'
+      fullPath: '/import'
+      preLoaderRoute: typeof AppImportRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/inventory': {
@@ -1134,11 +1238,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppUsersRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/finance/payroll-accounting': {
+      id: '/_app/finance/payroll-accounting'
+      path: '/finance/payroll-accounting'
+      fullPath: '/finance/payroll-accounting'
+      preLoaderRoute: typeof AppFinancePayrollAccountingRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/hr/benefits-claims': {
+      id: '/_app/hr/benefits-claims'
+      path: '/benefits-claims'
+      fullPath: '/hr/benefits-claims'
+      preLoaderRoute: typeof AppHrBenefitsClaimsRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/hr/discipline': {
+      id: '/_app/hr/discipline'
+      path: '/discipline'
+      fullPath: '/hr/discipline'
+      preLoaderRoute: typeof AppHrDisciplineRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/hr/organization': {
+      id: '/_app/hr/organization'
+      path: '/organization'
+      fullPath: '/hr/organization'
+      preLoaderRoute: typeof AppHrOrganizationRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/hr/performance': {
+      id: '/_app/hr/performance'
+      path: '/performance'
+      fullPath: '/hr/performance'
+      preLoaderRoute: typeof AppHrPerformanceRouteImport
+      parentRoute: typeof AppHrRoute
+    }
     '/_app/hr/recruitment': {
       id: '/_app/hr/recruitment'
       path: '/recruitment'
       fullPath: '/hr/recruitment'
       preLoaderRoute: typeof AppHrRecruitmentRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/hr/reports': {
+      id: '/_app/hr/reports'
+      path: '/reports'
+      fullPath: '/hr/reports'
+      preLoaderRoute: typeof AppHrReportsRouteImport
+      parentRoute: typeof AppHrRoute
+    }
+    '/_app/hr/training': {
+      id: '/_app/hr/training'
+      path: '/training'
+      fullPath: '/hr/training'
+      preLoaderRoute: typeof AppHrTrainingRouteImport
       parentRoute: typeof AppHrRoute
     }
     '/_app/platform/approvals': {
@@ -1194,11 +1347,23 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppHrRouteChildren {
+  AppHrBenefitsClaimsRoute: typeof AppHrBenefitsClaimsRoute
+  AppHrDisciplineRoute: typeof AppHrDisciplineRoute
+  AppHrOrganizationRoute: typeof AppHrOrganizationRoute
+  AppHrPerformanceRoute: typeof AppHrPerformanceRoute
   AppHrRecruitmentRoute: typeof AppHrRecruitmentRoute
+  AppHrReportsRoute: typeof AppHrReportsRoute
+  AppHrTrainingRoute: typeof AppHrTrainingRoute
 }
 
 const AppHrRouteChildren: AppHrRouteChildren = {
+  AppHrBenefitsClaimsRoute: AppHrBenefitsClaimsRoute,
+  AppHrDisciplineRoute: AppHrDisciplineRoute,
+  AppHrOrganizationRoute: AppHrOrganizationRoute,
+  AppHrPerformanceRoute: AppHrPerformanceRoute,
   AppHrRecruitmentRoute: AppHrRecruitmentRoute,
+  AppHrReportsRoute: AppHrReportsRoute,
+  AppHrTrainingRoute: AppHrTrainingRoute,
 }
 
 const AppHrRouteWithChildren = AppHrRoute._addFileChildren(AppHrRouteChildren)
@@ -1265,6 +1430,7 @@ interface AppRouteChildren {
   AppFixedAssetsRoute: typeof AppFixedAssetsRoute
   AppGoodsReceivedRoute: typeof AppGoodsReceivedRoute
   AppHrRoute: typeof AppHrRouteWithChildren
+  AppImportRoute: typeof AppImportRoute
   AppInventoryRoute: typeof AppInventoryRoute
   AppInventoryLotsRoute: typeof AppInventoryLotsRoute
   AppInventoryMasterRoute: typeof AppInventoryMasterRoute
@@ -1297,6 +1463,7 @@ interface AppRouteChildren {
   AppTransfersRoute: typeof AppTransfersRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppFinancePayrollAccountingRoute: typeof AppFinancePayrollAccountingRoute
   AppPlatformApprovalsRoute: typeof AppPlatformApprovalsRoute
 }
 
@@ -1320,6 +1487,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppFixedAssetsRoute: AppFixedAssetsRoute,
   AppGoodsReceivedRoute: AppGoodsReceivedRoute,
   AppHrRoute: AppHrRouteWithChildren,
+  AppImportRoute: AppImportRoute,
   AppInventoryRoute: AppInventoryRoute,
   AppInventoryLotsRoute: AppInventoryLotsRoute,
   AppInventoryMasterRoute: AppInventoryMasterRoute,
@@ -1352,6 +1520,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTransfersRoute: AppTransfersRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
+  AppFinancePayrollAccountingRoute: AppFinancePayrollAccountingRoute,
   AppPlatformApprovalsRoute: AppPlatformApprovalsRoute,
 }
 

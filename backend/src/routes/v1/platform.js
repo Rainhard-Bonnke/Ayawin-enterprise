@@ -95,18 +95,9 @@ function mutationError(res, error, internalMessage) {
 
 const router = express.Router();
 router.post("/integrations/mpesa/callback", async (req, res) => {
-  try {
-    const result = await mpesa.receiveMpesaCallback({
-      token: req.get("x-mpesa-callback-token"),
-      payload: req.body,
-    });
-    return res
-      .status(200)
-      .json({ ResultCode: 0, ResultDesc: "Callback received", request_id: result.request_id });
-  } catch (error) {
-    const status = error.statusCode || 400;
-    return res.status(status).json({ ResultCode: 1, ResultDesc: error.message });
-  }
+  return res.status(410).json({
+    error: "This unscoped callback endpoint is retired; use the company-scoped M-Pesa callback URL.",
+  });
 });
 
 router.use(authenticateErp);

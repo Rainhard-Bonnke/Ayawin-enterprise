@@ -29,20 +29,20 @@ test("employee onboarding checklist and private documents are stored and visible
       const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
     });
 
-    await pool.query(
+    await pool.runWithTenantContext(admin.company_id, () => pool.query(
       `INSERT INTO erp_users (id, company_id, role_id, username, email, full_name, status, created_by)
        VALUES ($1, $2, $3, $4, $5, 'Onboarding Employee', 'active', $6)`,
       [selfUserId, admin.company_id, admin.role_id, selfUsername, selfEmail, admin.id],
-    );
+    ));
 
-    const hire = await pool.query(
+    const hire = await pool.runWithTenantContext(admin.company_id, () => pool.query(
       `INSERT INTO erp_employees (
          company_id, employee_code, first_name, last_name, email, department, job_title,
          employment_type, hire_date, basic_salary, is_active, created_by
        ) VALUES ($1, $2, 'Onboarding', 'Employee', $3, 'Operations', 'Coordinator',
          'permanent', CURRENT_DATE, 50000, TRUE, $4) RETURNING id`,
       [admin.company_id, employeeCode, selfEmail, admin.id],
-    );
+    ));
     employeeId = hire.rows[0].id;
 
     const link = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/hr/employees/${employeeId}/link-user`, {
@@ -52,7 +52,8 @@ test("employee onboarding checklist and private documents are stored and visible
     });
     assert.equal(link.status, 200, await link.text());
 
-    const selfToken = tokenService.generateAccessToken(await userService.findUserById(selfUserId));
+    const selfUser = await pool.runWithTenantContext(admin.company_id, () => userService.findUserById(selfUserId));
+    const selfToken = tokenService.generateAccessToken(selfUser);
 
     const docCreate = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/hr/employees/${employeeId}/documents`, {
       method: "POST",
@@ -111,11 +112,13 @@ test("employee onboarding checklist and private documents are stored and visible
     assert.equal(docs[0].document_type, "national_id");
   } finally {
     await new Promise((resolve) => server.close(resolve));
-    if (employeeId) {
-      await pool.query("DELETE FROM erp_employee_documents WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
-      await pool.query("DELETE FROM erp_employee_onboarding WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
-      await pool.query("DELETE FROM erp_employees WHERE id=$1 AND company_id=$2", [employeeId, admin.company_id]);
-    }
-    await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [selfUserId, admin.company_id]);
+    await pool.runWithTenantContext(admin.company_id, async () => {
+      if (employeeId) {
+        await pool.query("DELETE FROM erp_employee_documents WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
+        await pool.query("DELETE FROM erp_employee_onboarding WHERE employee_id=$1 AND company_id=$2", [employeeId, admin.company_id]);
+        await pool.query("DELETE FROM erp_employees WHERE id=$1 AND company_id=$2", [employeeId, admin.company_id]);
+      }
+      await pool.query("DELETE FROM erp_users WHERE id=$1 AND company_id=$2", [selfUserId, admin.company_id]);
+    });
   }
 });

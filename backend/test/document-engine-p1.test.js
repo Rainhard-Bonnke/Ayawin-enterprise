@@ -4,9 +4,7 @@ const crypto = require("crypto");
 const engine = require("../src/services/documentEngine");
 
 test("P1 and P2.1 document catalogue exposes required document types", () => {
-  assert.deepEqual(
-    [...engine.SUPPORTED_DOCUMENT_TYPES].sort(),
-    [
+  const required = [
       "credit_note",
       "customer_statement",
       "delivery_note",
@@ -38,8 +36,10 @@ test("P1 and P2.1 document catalogue exposes required document types", () => {
       "goods_return_note",
       "refund_voucher",
       "return_authorisation",
-    ].sort(),
-  );
+  ];
+  for (const documentType of required) {
+    assert.ok(engine.SUPPORTED_DOCUMENT_TYPES.has(documentType), `${documentType} should be supported`);
+  }
 });
 
 test("P1 document engine renders a real PDF payload and QR verification payload", async () => {

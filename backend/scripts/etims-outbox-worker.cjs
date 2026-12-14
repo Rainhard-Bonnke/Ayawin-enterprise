@@ -1,7 +1,8 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
 const path = require("path");
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const { runEtimsCreditNoteBatch, runEtimsOutboxBatch } = require("../src/services/integrationService");
 const { runEtimsItemRegistrationBatch } = require("../src/services/etimsItemService");
 const { runEtimsEventBatch } = require("../src/services/etimsEventService");
@@ -45,19 +46,22 @@ function loadAdapter() {
 
 async function run() {
   const adapter = loadAdapter();
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "etims-outbox", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
 
   while (!stopping) {
     try {
-      const summary = await runEtimsOutboxBatch({ adapter, limit: batchSize });
-      if (summary.processed) console.log(JSON.stringify(summary));
-      const itemSummary = await runEtimsItemRegistrationBatch({ adapter, limit: batchSize });
-      if (itemSummary.processed) console.log(JSON.stringify({ item_registrations: itemSummary }));
-      const creditSummary = await runEtimsCreditNoteBatch({ adapter, limit: batchSize });
-      if (creditSummary.processed) console.log(JSON.stringify({ credit_notes: creditSummary }));
-      const eventSummary = await runEtimsEventBatch({ adapter, limit: batchSize });
-      if (eventSummary.processed) console.log(JSON.stringify({ purchase_stock_events: eventSummary }));
+      await pool.runWithSystemContext("etims-outbox-worker", async () => {
+        const summary = await runEtimsOutboxBatch({ adapter, limit: batchSize });
+        if (summary.processed) console.log(JSON.stringify(summary));
+        const itemSummary = await runEtimsItemRegistrationBatch({ adapter, limit: batchSize });
+        if (itemSummary.processed) console.log(JSON.stringify({ item_registrations: itemSummary }));
+        const creditSummary = await runEtimsCreditNoteBatch({ adapter, limit: batchSize });
+        if (creditSummary.processed) console.log(JSON.stringify({ credit_notes: creditSummary }));
+        const eventSummary = await runEtimsEventBatch({ adapter, limit: batchSize });
+        if (eventSummary.processed) console.log(JSON.stringify({ purchase_stock_events: eventSummary }));
+      });
     } catch (error) {
       console.error(`eTIMS outbox batch failed: ${error.message}`);
     }

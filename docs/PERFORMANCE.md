@@ -1,6 +1,6 @@
 # Performance baseline and guardrails
 
-This document records the operational performance baseline for the Ayawin Enterprise ERP stack after the Phase 8 backend hardening work.
+This document records operational guardrails and measurements for the Ayawin Enterprise ERP stack. No P8 restricted-role benchmark has been completed yet.
 
 ## Guardrails
 
@@ -10,6 +10,7 @@ This document records the operational performance baseline for the Ayawin Enterp
 - Migration runner uses a PostgreSQL advisory lock to prevent concurrent migration attempts.
 - Production deployments run `npm --prefix backend run db:migrate` as a separate locked job before API instances are rolled out.
 - Startup refuses to accept a database or migration state that is not ready.
+- Runtime API and worker database roles must be non-superuser and have no `BYPASSRLS` privilege.
 - PostgreSQL autovacuum remains enabled; `npm --prefix backend run db:maintain` refreshes planner statistics and vacuums only ERP tables with at least 50 estimated dead tuples, at least 15% dead rows, and at least 128 KiB total size.
 
 ## Key measurements to track
@@ -19,6 +20,12 @@ This document records the operational performance baseline for the Ayawin Enterp
 - migration runtime per batch
 - database transaction time for high-churn modules such as sales, procurement, and AP ledger posting
 - Redis round-trip latency for token/session cache operations
+
+## Tenant-context overhead (not yet benchmarked)
+
+Pool and checked-out-client queries executed inside a tenant context are wrapped in a transaction and set `app.company_id` transaction-locally before the original statement. This adds a `BEGIN`, a `set_config` query, and a `COMMIT` per standalone statement; explicit multi-statement transactions set the context once at transaction start. The implementation therefore adds database command and round-trip overhead, but its effect on latency and throughput has not been measured. Do not treat this estimate as a benchmark.
+
+Measure before accepting P8: compare the same restricted-role workload with and without tenant context for POS sale, invoice posting, stock on hand, ageing, branch trial balance, and payroll run. Record baseline and changed p50/p95 latency, throughput, database CPU, connection utilization, and error rate in this section. Staging company selection and a clean staging database are still required.
 
 ## Baseline checklist
 

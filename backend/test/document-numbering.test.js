@@ -5,8 +5,9 @@ const { getTestContext, pool } = require("./e2e/helpers");
 
 test("document numbering keeps journal numbers unique when prior entries already exist", async () => {
   const ctx = await getTestContext();
-  const client = await pool.connect();
-  try {
+  await pool.runWithTenantContext(ctx.companyId, async () => {
+    const client = await pool.connect();
+    try {
     await client.query("BEGIN");
     const period = await client.query(
       "SELECT id FROM erp_fiscal_periods WHERE company_id = $1 AND status = 'open' LIMIT 1",
@@ -45,8 +46,9 @@ test("document numbering keeps journal numbers unique when prior entries already
 
     assert.equal(first, `JE-2026-${String(expectedFirst).padStart(4, "0")}`);
     assert.equal(second, `JE-2026-${String(expectedFirst + 1).padStart(4, "0")}`);
-  } finally {
-    await client.query("ROLLBACK");
-    await client.release();
-  }
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
 });

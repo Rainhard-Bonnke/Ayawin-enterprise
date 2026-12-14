@@ -1,6 +1,7 @@
 const pool = require("../db");
 const ipaddr = require("ipaddr.js");
 const { cacheDel } = require("../lib/redis");
+const { runWithLoginContext, runWithTenantContext } = require("../db");
 
 async function invalidateUserCache(userId) {
   await cacheDel(`erp:user:${userId}`);
@@ -27,44 +28,76 @@ async function loadUserPermissions(userId, roleId) {
 }
 
 async function findUserByEmail(email, companyCode = null) {
-  const params = [email.toLowerCase()];
+  return runWithLoginContext(email, async () => {
+    const identity = await findLoginCompanyId(email, companyCode);
+    if (!identity) return null;
+    return runWithTenantContext(identity.company_id, async () => {
+      const params = [email.toLowerCase()];
+      let companyFilter = "";
+      if (companyCode) {
+        companyFilter = "AND c.code = $2";
+        params.push(companyCode);
+      }
+      const result = await pool.query(
+        `SELECT u.*, c.code AS company_code, c.name AS company_name, r.name AS role_name
+         FROM erp_users u
+         JOIN erp_companies c ON c.id = u.company_id AND c.is_deleted = FALSE
+         LEFT JOIN erp_roles r ON r.id = u.role_id
+         WHERE (LOWER(u.email) = $1 OR LOWER(u.username) = $1)
+           AND u.is_deleted = FALSE ${companyFilter}
+         ORDER BY CASE WHEN LOWER(u.email) = $1 THEN 0 ELSE 1 END
+         LIMIT 1`,
+        params,
+      );
+      const user = result.rows[0];
+      if (!user) return null;
+      user.permissions = await loadUserPermissions(user.id, user.role_id);
+      return user;
+    });
+  });
+}
+
+async function findLoginCompanyId(identifier, companyCode = null) {
+  const params = [identifier.toLowerCase()];
   let companyFilter = "";
   if (companyCode) {
     companyFilter = "AND c.code = $2";
     params.push(companyCode);
   }
-
   const result = await pool.query(
-    `SELECT u.*, c.code AS company_code, c.name AS company_name, r.name AS role_name
+    `SELECT u.company_id
      FROM erp_users u
      JOIN erp_companies c ON c.id = u.company_id AND c.is_deleted = FALSE
-     LEFT JOIN erp_roles r ON r.id = u.role_id
      WHERE (LOWER(u.email) = $1 OR LOWER(u.username) = $1)
        AND u.is_deleted = FALSE ${companyFilter}
      ORDER BY CASE WHEN LOWER(u.email) = $1 THEN 0 ELSE 1 END
      LIMIT 1`,
     params,
   );
-
-  const user = result.rows[0];
-  if (!user) return null;
-  user.permissions = await loadUserPermissions(user.id, user.role_id);
-  return user;
+  return result.rows[0] || null;
 }
 
 async function findUserById(id) {
-  const result = await pool.query(
-    `SELECT u.*, c.code AS company_code, r.name AS role_name
-     FROM erp_users u
-     JOIN erp_companies c ON c.id = u.company_id
-     LEFT JOIN erp_roles r ON r.id = u.role_id
-     WHERE u.id = $1 AND u.is_deleted = FALSE`,
+  const identity = await pool.query(
+    "SELECT company_id FROM erp_users WHERE id = $1 AND is_deleted = FALSE LIMIT 1",
     [id],
   );
-  const user = result.rows[0];
-  if (!user) return null;
-  user.permissions = await loadUserPermissions(user.id, user.role_id);
-  return user;
+  const companyId = identity.rows[0]?.company_id;
+  if (!companyId) return null;
+  return runWithTenantContext(companyId, async () => {
+    const result = await pool.query(
+      `SELECT u.*, c.code AS company_code, r.name AS role_name
+       FROM erp_users u
+       JOIN erp_companies c ON c.id = u.company_id
+       LEFT JOIN erp_roles r ON r.id = u.role_id
+       WHERE u.id = $1 AND u.is_deleted = FALSE`,
+      [id],
+    );
+    const user = result.rows[0];
+    if (!user) return null;
+    user.permissions = await loadUserPermissions(user.id, user.role_id);
+    return user;
+  });
 }
 
 async function checkIpWhitelist(user, ip) {
@@ -87,10 +120,13 @@ async function checkIpWhitelist(user, ip) {
 
 function ipMatchesCidr(addressOrString, cidr) {
   try {
-    const address = typeof addressOrString === "string" ? ipaddr.process(addressOrString) : addressOrString;
+    const address =
+      typeof addressOrString === "string" ? ipaddr.process(addressOrString) : addressOrString;
     const [range, prefix] = ipaddr.parseCIDR(cidr);
     return address.kind() === range.kind() && address.match(range, prefix);
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeUser(user) {
@@ -115,6 +151,7 @@ function sanitizeUser(user) {
 
 module.exports = {
   findUserByEmail,
+  findLoginCompanyId,
   findUserById,
   loadUserPermissions,
   checkIpWhitelist,

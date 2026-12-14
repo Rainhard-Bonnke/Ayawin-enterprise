@@ -5,6 +5,7 @@ const financeClose = require("../../src/services/financeCloseService");
 
 test("E2E finance close: draft journal blocks closing until resolved", async () => {
   const ctx = await getTestContext();
+  await pool.runWithTenantContext(ctx.companyId, async () => {
   const suffix = Date.now();
   let fiscalYearId;
   let fiscalPeriodId;
@@ -70,10 +71,12 @@ test("E2E finance close: draft journal blocks closing until resolved", async () 
       await pool.query("DELETE FROM erp_fiscal_years WHERE id = $1 AND company_id = $2", [fiscalYearId, ctx.companyId]);
     }
   }
+  });
 });
 
 test("E2E finance close: active assets require a posted depreciation run", async () => {
   const ctx = await getTestContext();
+  await pool.runWithTenantContext(ctx.companyId, async () => {
   const suffix = Date.now();
   let fiscalYearId;
   let fiscalPeriodId;
@@ -159,4 +162,5 @@ test("E2E finance close: active assets require a posted depreciation run", async
       await pool.query("DELETE FROM erp_fiscal_years WHERE id = $1 AND company_id = $2", [fiscalYearId, ctx.companyId]);
     }
   }
+  });
 });

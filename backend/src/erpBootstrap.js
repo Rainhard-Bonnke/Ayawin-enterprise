@@ -13,10 +13,8 @@ async function ensureErpAdminPassword() {
 
   const hash = await bcrypt.hash(ADMIN_PASSWORD, 12);
   const companyResult = await pool.query(
-    `SELECT c.id AS company_id, b.id AS branch_id, r.id AS role_id
+    `SELECT c.id AS company_id
      FROM erp_companies c
-     LEFT JOIN erp_branches b ON b.company_id = c.id AND b.code = 'HQ'
-     LEFT JOIN erp_roles r ON r.company_id = c.id AND r.name = 'System Administrator'
      WHERE c.is_deleted = FALSE
      ORDER BY c.created_at ASC
      LIMIT 1`,
@@ -26,13 +24,29 @@ async function ensureErpAdminPassword() {
   if (!company) {
     return { updated: false, created: false, reason: "No ERP company configured" };
   }
+  return pool.runWithTenantContext(company.company_id, async () => {
+    const scopedCompany = await pool.query(
+      `SELECT c.id AS company_id,
+              b.id AS branch_id,
+              r.id AS role_id
+       FROM erp_companies c
+       LEFT JOIN erp_branches b ON b.company_id = c.id AND b.code = 'HQ'
+       LEFT JOIN erp_roles r ON r.company_id = c.id AND r.name = 'System Administrator'
+       WHERE c.id = $1
+       LIMIT 1`,
+      [company.company_id],
+    );
+    const companyDetails = scopedCompany.rows[0];
+    if (!companyDetails) {
+      throw new Error("Scoped ERP company context could not load branch and role");
+    }
 
-  const canonicalEmail = ADMIN_EMAIL;
-  const candidateEmails = Array.from(
-    new Set([ADMIN_EMAIL, canonicalEmail].map((email) => email.toLowerCase())),
-  );
+    const canonicalEmail = ADMIN_EMAIL;
+    const candidateEmails = Array.from(
+      new Set([ADMIN_EMAIL, canonicalEmail].map((email) => email.toLowerCase())),
+    );
 
-  const existing = await pool.query(
+    const existing = await pool.query(
     `SELECT id, email, username
      FROM erp_users
      WHERE is_deleted = FALSE
@@ -61,15 +75,17 @@ async function ensureErpAdminPassword() {
            full_name = $6,
            password_hash = $7,
            status = 'active',
+           failed_login_attempts = 0,
+           locked_until = NULL,
            must_change_password = FALSE,
            password_changed_at = NOW(),
            updated_at = NOW()
        WHERE id = $8 AND is_deleted = FALSE
        RETURNING id`,
       [
-        company.company_id,
-        company.branch_id,
-        company.role_id,
+        companyDetails.company_id,
+        companyDetails.branch_id,
+        companyDetails.role_id,
         "admin",
         canonicalEmail,
         "System Administrator",
@@ -94,9 +110,9 @@ async function ensureErpAdminPassword() {
        updated_at = NOW()
      RETURNING id`,
     [
-      company.company_id,
-      company.branch_id,
-      company.role_id,
+    companyDetails.company_id,
+    companyDetails.branch_id,
+    companyDetails.role_id,
       "admin",
       canonicalEmail,
       "System Administrator",
@@ -104,11 +120,19 @@ async function ensureErpAdminPassword() {
     ],
   );
 
-  return { updated: insertResult.rowCount > 0, created: true, email: canonicalEmail };
+    return { updated: insertResult.rowCount > 0, created: true, email: canonicalEmail };
+  });
 }
 
 async function ensureErpFoundation() {
-  const migration = await runMigrations();
+  let migration = { applied: [], pending: [], ready: true };
+  const role = await pool.query(
+    "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+  );
+  const runtimeRole = role.rows[0];
+  if (!runtimeRole || runtimeRole.rolsuper || runtimeRole.rolbypassrls) {
+    migration = await runMigrations();
+  }
   const password = await ensureErpAdminPassword();
   return { migration, password };
 }

@@ -20,6 +20,7 @@ export function P6HrCompletionTabs({ tab }: { tab: "performance" | "training" | 
   const training = useList(["hr","training-sessions"], ({ signal }) => v1Api.hr.trainingSessions(token!, signal), { enabled: Boolean(token) && tab === "training" });
   const discipline = useList(["hr","discipline-cases"], ({ signal }) => v1Api.hr.disciplineCases(token!, signal), { enabled: Boolean(token) && tab === "discipline" });
   const benefits = useList(["hr","benefit-plans"], ({ signal }) => v1Api.hr.benefitPlans(token!, signal), { enabled: Boolean(token) && tab === "benefits" });
+  const grievances = useList(["hr","grievances"], ({signal}) => v1Api.hr.hrGrievances(token!, signal), {enabled:Boolean(token) && tab==="discipline"});
   const reports = useList(["hr","reports-summary"], ({ signal }) => v1Api.hr.hrReportsSummary(token!, signal), { enabled: Boolean(token) && tab === "reports" });
 
   const createCycle = useAction({
@@ -34,6 +35,9 @@ export function P6HrCompletionTabs({ tab }: { tab: "performance" | "training" | 
   const createBenefit = useAction({
     mutationFn: () => v1Api.hr.createBenefitPlan(token!, { plan_code: name, name: periodStart, plan_type: "other" }),
   });
+  const createGrievance = useAction({
+    mutationFn: () => v1Api.hr.createHrGrievance(token!, {employee_id:name, subject:periodStart, description:periodEnd}),
+  });
 
   const create = async () => {
     try {
@@ -41,6 +45,7 @@ export function P6HrCompletionTabs({ tab }: { tab: "performance" | "training" | 
       if (tab === "training") await createTraining.mutateAsync();
       if (tab === "discipline") await createDiscipline.mutateAsync();
       if (tab === "benefits") await createBenefit.mutateAsync();
+      if (tab === "discipline") await createGrievance.mutateAsync();
       toast.success("P6 record created");
       setName("");
       setPeriodStart("");
@@ -59,7 +64,7 @@ export function P6HrCompletionTabs({ tab }: { tab: "performance" | "training" | 
   };
   const rows = tab === "performance" ? cycles.data ?? [] :
     tab === "training" ? training.data ?? [] :
-      tab === "discipline" ? discipline.data ?? [] :
+      tab === "discipline" ? [...(discipline.data ?? []), ...(grievances.data ?? [])] :
         tab === "benefits" ? benefits.data ?? [] : [];
 
   return (

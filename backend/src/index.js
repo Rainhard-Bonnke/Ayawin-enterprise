@@ -49,7 +49,7 @@ applySecurity(app);
 app.use("/api", apiLimiter);
 app.use("/api/v1", v1Routes);
 
-app.post("/api/v1/callbacks/mpesa/:companyId/:token/*", async (req, res) => {
+app.post("/api/v1/callbacks/mpesa/:companyId/:token/*", async (req, res) => pool.runWithTenantContext(req.params.companyId, async () => {
   const { companyId, token } = req.params;
   const callbackKind = String(req.params[0] || "stk").replace(/^\/+|\/+$/g, "");
   try {
@@ -79,9 +79,9 @@ app.post("/api/v1/callbacks/mpesa/:companyId/:token/*", async (req, res) => {
   } catch (error) {
     return res.status(error.statusCode || 400).json({ ResultCode: 1, ResultDesc: error.message });
   }
-});
+}));
 
-app.post("/api/v1/callbacks/notifications/:companyId/:provider/:token", async (req, res) => {
+app.post("/api/v1/callbacks/notifications/:companyId/:provider/:token", async (req, res) => pool.runWithTenantContext(req.params.companyId, async () => {
   try {
     const result = await require("./services/notificationOutboxService").recordNotificationDelivery({
       companyId: req.params.companyId,
@@ -93,7 +93,7 @@ app.post("/api/v1/callbacks/notifications/:companyId/:provider/:token", async (r
   } catch (error) {
     return res.status(error.statusCode || 400).json({ error: error.message || "Unable to record delivery callback" });
   }
-});
+}));
 
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(openapi));
 app.get("/api/docs.json", (_req, res) => res.json(openapi));
@@ -101,6 +101,7 @@ app.get("/health", (_req, res) => res.json({ status: "ok", uptime: process.uptim
 
 app.get("/ready", async (_req, res) => {
   try {
+    await pool.assertRestrictedDatabaseRole();
     const dbCheck = await pool.query("SELECT 1 AS ready");
     const migrations = await getMigrationStatus();
     if (!dbCheck.rows[0] || !migrations.ready) {
@@ -109,7 +110,11 @@ app.get("/ready", async (_req, res) => {
     return res.json({ status: "ok", db: "ok", migrations: { ready: true, pending: [] } });
   } catch (error) {
     console.error(error);
-    return res.status(503).json({ status: "error", error: "Database unavailable" });
+    const roleRejected = error.message === "Database role must be non-superuser and must not have BYPASSRLS";
+    return res.status(503).json({
+      status: "not_ready",
+      reason: roleRejected ? "restricted_database_role_required" : "database_or_migration_check_failed",
+    });
   }
 });
 
@@ -162,6 +167,7 @@ process.on("uncaughtException", (error) => {
 async function start() {
   try {
     await pool.query("SELECT 1");
+    await pool.assertRestrictedDatabaseRole();
     const migrationStatus = await getMigrationStatus();
     if (!migrationStatus.ready) {
       throw new Error(`Database migrations pending: ${migrationStatus.pending.length}. Run the locked db:migrate job before starting the API.`);

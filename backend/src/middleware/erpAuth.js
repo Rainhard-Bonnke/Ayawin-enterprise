@@ -1,6 +1,7 @@
 const tokenService = require("../services/tokenService");
 const userService = require("../services/userService");
 const { cacheGet, cacheSet } = require("../lib/redis");
+const { runWithTenantContext } = require("../db");
 
 function getClientIp(req) {
   return req.ip || req.socket?.remoteAddress || null;
@@ -14,45 +15,61 @@ async function authenticateErp(req, res, next) {
     return res.status(401).json({ error: "Authentication required" });
   }
 
-  let payload;
   try {
-    payload = tokenService.verifyAccessToken(token);
+    const payload = tokenService.verifyAccessToken(token);
     if (payload.type !== "access") {
       return res.status(401).json({ error: "Invalid token type" });
     }
-
-    const cacheKey = `erp:user:${payload.sub}`;
-    let user = await cacheGet(cacheKey);
-    if (!user) {
-      const loadedUser = await userService.findUserById(payload.sub);
-      user = loadedUser ? userService.sanitizeUser(loadedUser) : null;
-      if (user) await cacheSet(cacheKey, user, 30);
+    if (!payload.companyId) {
+      return res.status(401).json({ error: "Invalid token company" });
     }
 
-    if (!user || user.status !== "active") {
-      return res.status(401).json({ error: "User not found or inactive" });
-    }
+    return runWithTenantContext(payload.companyId, async () => {
+      try {
+        const cacheKey = `erp:user:${payload.sub}`;
+        let user = await cacheGet(cacheKey);
+        if (!user) {
+          const loadedUser = await userService.findUserById(payload.sub);
+          user = loadedUser ? userService.sanitizeUser(loadedUser) : null;
+          if (user) await cacheSet(cacheKey, user, 30);
+        }
 
-    const ip = getClientIp(req);
-    const ipAllowed = await userService.checkIpWhitelist(user, ip);
-    if (!ipAllowed) {
-      return res.status(403).json({ error: "Access denied from this IP address" });
-    }
+        if (
+          !user ||
+          user.status !== "active" ||
+          String(user.company_id) !== String(payload.companyId)
+        ) {
+          return res.status(401).json({ error: "User not found or inactive" });
+        }
 
-    req.user = user;
-    req.user.role = user.role_name === "System Administrator" ? "Admin" : user.role_name;
-    req.user.session_type = payload.session_type || "user";
-    if (req.user.session_type === "pos") {
-      if (user.role_name !== "POS Operator") return res.status(401).json({ error: "POS session is no longer valid" });
-      req.user.permissions = tokenService.permissionsForSession(user, "pos");
-    }
-    req.erpAuthenticated = true;
-    req.clientIp = ip;
-    return next();
+        const ip = getClientIp(req);
+        const ipAllowed = await userService.checkIpWhitelist(user, ip);
+        if (!ipAllowed) {
+          return res.status(403).json({ error: "Access denied from this IP address" });
+        }
+
+        req.user = user;
+        req.user.role = user.role_name === "System Administrator" ? "Admin" : user.role_name;
+        req.user.session_type = payload.session_type || "user";
+        if (req.user.session_type === "pos") {
+          if (user.role_name !== "POS Operator")
+            return res.status(401).json({ error: "POS session is no longer valid" });
+          req.user.permissions = tokenService.permissionsForSession(user, "pos");
+        }
+        req.erpAuthenticated = true;
+        req.clientIp = ip;
+        return next();
+      } catch (error) {
+        if (
+          ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "57P01"].includes(error.code) ||
+          error.code?.startsWith("08")
+        ) {
+          return res.status(503).json({ error: "Authentication service unavailable" });
+        }
+        return res.status(401).json({ error: "Invalid or expired token" });
+      }
+    });
   } catch (error) {
-    if (["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "57P01"].includes(error.code) || error.code?.startsWith("08")) {
-      return res.status(503).json({ error: "Authentication service unavailable" });
-    }
     return res.status(401).json({ error: "Invalid or expired token" });
   }
 }

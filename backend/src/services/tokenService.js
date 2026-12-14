@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const pool = require("../db");
+const { runWithTenantContext, runWithRefreshTokenContext } = require("../db");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_ACCESS_EXPIRES = process.env.JWT_ACCESS_EXPIRES || "15m";
@@ -17,7 +18,9 @@ const POS_ALLOWED_PERMISSIONS = Object.freeze([
 
 function permissionsForSession(user, sessionType) {
   if (sessionType !== "pos") return user.permissions || [];
-  return POS_ALLOWED_PERMISSIONS.filter((permission) => (user.permissions || []).includes(permission));
+  return POS_ALLOWED_PERMISSIONS.filter((permission) =>
+    (user.permissions || []).includes(permission),
+  );
 }
 
 function hashToken(token) {
@@ -45,35 +48,64 @@ function generateRefreshToken() {
   return crypto.randomBytes(48).toString("base64url");
 }
 
-async function storeRefreshToken({ user, token, ipAddress, deviceInfo, sessionType = "user", client = pool }) {
+async function storeRefreshToken({
+  user,
+  token,
+  ipAddress,
+  deviceInfo,
+  sessionType = "user",
+  client = pool,
+}) {
   const tokenHash = hashToken(token);
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + JWT_REFRESH_EXPIRES_DAYS);
 
-  const result = await client.query(
-    `INSERT INTO erp_refresh_tokens (
+  const result = await runWithTenantContext(user.company_id, () =>
+    client.query(
+      `INSERT INTO erp_refresh_tokens (
        company_id, user_id, token_hash, expires_at, ip_address, device_info, session_type, created_by
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $2)
      RETURNING id, expires_at`,
-    [user.company_id, user.id, tokenHash, expiresAt, ipAddress, deviceInfo, sessionType],
+      [user.company_id, user.id, tokenHash, expiresAt, ipAddress, deviceInfo, sessionType],
+    ),
   );
 
   return result.rows[0];
 }
 
-async function revokeRefreshToken(tokenHash, replacedBy = null) {
-  await pool.query(
-    `UPDATE erp_refresh_tokens
+async function revokeRefreshToken(tokenHash, replacedBy = null, companyId = null) {
+  let scopedCompanyId = companyId;
+  if (!scopedCompanyId) {
+    const identity = await runWithRefreshTokenContext(tokenHash, () =>
+      pool.query("SELECT company_id FROM erp_refresh_tokens WHERE token_hash = $1 LIMIT 1", [
+        tokenHash,
+      ]),
+    );
+    scopedCompanyId = identity.rows[0]?.company_id;
+  }
+  if (!scopedCompanyId) return;
+  await runWithTenantContext(scopedCompanyId, () =>
+    pool.query(
+      `UPDATE erp_refresh_tokens
      SET revoked_at = NOW(), replaced_by = $2, updated_at = NOW()
      WHERE token_hash = $1 AND revoked_at IS NULL`,
-    [tokenHash, replacedBy],
+      [tokenHash, replacedBy],
+    ),
   );
 }
 
 async function findValidRefreshToken(token) {
   const tokenHash = hashToken(token);
-  const result = await pool.query(
-    `SELECT rt.id AS token_id, rt.expires_at, rt.revoked_at, rt.session_type,
+  const identity = await runWithRefreshTokenContext(tokenHash, () =>
+    pool.query("SELECT company_id FROM erp_refresh_tokens WHERE token_hash = $1 LIMIT 1", [
+      tokenHash,
+    ]),
+  );
+  const companyId = identity.rows[0]?.company_id;
+  if (!companyId) return null;
+  const result = await runWithTenantContext(companyId, () =>
+    pool.query(
+      `SELECT rt.id AS token_id, rt.expires_at, rt.revoked_at, rt.session_type,
             u.id, u.company_id, u.default_branch_id, u.role_id, u.email, u.full_name, u.username, u.status
      FROM erp_refresh_tokens rt
      JOIN erp_users u ON u.id = rt.user_id AND u.is_deleted = FALSE
@@ -81,29 +113,43 @@ async function findValidRefreshToken(token) {
        AND rt.revoked_at IS NULL
        AND rt.expires_at > NOW()
      LIMIT 1`,
-    [tokenHash],
+      [tokenHash],
+    ),
   );
   return result.rows[0] || null;
 }
 
 async function findRefreshToken(token) {
-  const result = await pool.query(
-    `SELECT rt.id AS token_id, rt.user_id, rt.company_id, rt.session_type,
+  const tokenHash = hashToken(token);
+  const identity = await runWithRefreshTokenContext(tokenHash, () =>
+    pool.query("SELECT company_id FROM erp_refresh_tokens WHERE token_hash = $1 LIMIT 1", [
+      tokenHash,
+    ]),
+  );
+  const companyId = identity.rows[0]?.company_id;
+  if (!companyId) return null;
+  const result = await runWithTenantContext(companyId, () =>
+    pool.query(
+      `SELECT rt.id AS token_id, rt.user_id, rt.company_id, rt.session_type,
             rt.expires_at, rt.revoked_at, rt.token_hash, u.status
      FROM erp_refresh_tokens rt
      JOIN erp_users u ON u.id = rt.user_id AND u.is_deleted = FALSE
      WHERE rt.token_hash = $1
      LIMIT 1`,
-    [hashToken(token)],
+      [tokenHash],
+    ),
   );
   return result.rows[0] || null;
 }
 
-async function revokeUserRefreshTokens(userId) {
-  await pool.query(
-    `UPDATE erp_refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW()), updated_at = NOW()
+async function revokeUserRefreshTokens(userId, companyId) {
+  if (!companyId) throw new Error("companyId is required to revoke a user's refresh tokens");
+  await runWithTenantContext(companyId, () =>
+    pool.query(
+      `UPDATE erp_refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW()), updated_at = NOW()
      WHERE user_id = $1 AND revoked_at IS NULL`,
-    [userId],
+      [userId],
+    ),
   );
 }
 

@@ -1,4 +1,5 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "migrations";
 const fs = require("fs/promises");
 const path = require("path");
 const pool = require("../src/db");
@@ -6,7 +7,8 @@ const { ensureErpFoundation } = require("../src/erpBootstrap");
 const { newlyInsertedSeedRows, SEED_RECORDS_BY_FILE } = require("./demo-seed-manifest.cjs");
 
 async function seedDemo() {
-  if (process.env.NODE_ENV === "production") throw new Error("Demo seeds are disabled in production");
+  if (process.env.NODE_ENV === "production")
+    throw new Error("Demo seeds are disabled in production");
   await ensureErpFoundation();
   const directory = path.join(__dirname, "..", "seeds", "demo");
   const files = (await fs.readdir(directory)).filter((file) => file.endsWith(".sql")).sort();
@@ -14,9 +16,10 @@ async function seedDemo() {
     "SELECT id FROM erp_companies WHERE code = 'MARTIN' AND is_deleted = FALSE",
   );
   const companyId = companyResult.rows[0]?.id;
-  if (!companyId) throw new Error("Demo company MARTIN must exist before demo seed data is applied");
-
-  const client = await pool.connect();
+  if (!companyId)
+    throw new Error("Demo company MARTIN must exist before demo seed data is applied");
+  return pool.runWithTenantContext(companyId, async () => {
+    const client = await pool.connect();
   try {
     for (const file of files) {
       await client.query("BEGIN");
@@ -59,11 +62,16 @@ async function seedDemo() {
     client.release();
   }
   return files;
+  });
 }
 
 if (require.main === module) {
-  seedDemo().then((files) => console.log(`Applied ${files.length} demo seed files`))
-    .catch((error) => { console.error(error); process.exitCode = 1; })
+  seedDemo()
+    .then((files) => console.log(`Applied ${files.length} demo seed files`))
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    })
     .finally(() => pool.end());
 }
 

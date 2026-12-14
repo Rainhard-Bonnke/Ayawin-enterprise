@@ -1,7 +1,8 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
 const path = require("path");
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const notifications = require("../src/services/notificationOutboxService");
 const { createSettingsNotificationAdapter } = require("../src/services/notificationProvider");
 const pool = require("../src/db");
@@ -26,13 +27,16 @@ function loadAdapter() {
 
 async function run() {
   const adapter = loadAdapter();
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "notification-outbox", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
 
   while (!stopping) {
     try {
-      const summary = await notifications.runNotificationOutboxBatch({ adapter, limit: batchSize });
-      if (summary.processed) console.log(JSON.stringify(summary));
+      await pool.runWithSystemContext("notification-outbox-worker", async () => {
+        const summary = await notifications.runNotificationOutboxBatch({ adapter, limit: batchSize });
+        if (summary.processed) console.log(JSON.stringify(summary));
+      });
     } catch (error) {
       console.error(`Notification outbox batch failed: ${error.message}`);
     }

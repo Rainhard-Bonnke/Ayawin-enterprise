@@ -71,9 +71,18 @@ async function mockApiAndSignIn(page: Page, user: ReturnType<typeof makeUser>) {
     )
       return route.fulfill({ json: [] });
     if (path === "/sales/promotions") return route.fulfill({ json: [] });
+    if (path === "/sales/price-lists") return route.fulfill({ json: [] });
+    if (path === "/payroll/runs") return route.fulfill({ json: [] });
     if (path === "/sales/receivables/aging")
       return route.fulfill({ json: { rows: [], totals: {}, as_of: "2026-11-20" } });
-    if (path === "/sales/receivables/collection-activities") return route.fulfill({ json: [] });
+    if (
+      [
+        "/sales/receivables/collection-activities",
+        "/sales/receivables/receipts",
+        "/sales/receivables/collectors",
+        "/sales/receivables/dunning-schedules",
+      ].includes(path)
+    ) return route.fulfill({ json: [] });
     if (path === "/tax/withholding/categories") return route.fulfill({ json: [] });
     if (path === "/tax/withholding/obligations") return route.fulfill({ json: [] });
     if (path === "/expenses/categories") return route.fulfill({ json: [] });
@@ -216,8 +225,12 @@ for (const [role, permissions] of Object.entries(rolePermissions)) {
 
       for (const entry of entries) {
         await page.goto(entry.route);
+        const acceptedUrl =
+          entry.route === "/import"
+            ? /\/master-data\?tab=import$/
+            : new RegExp(`${entry.route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
         await expect(page).toHaveURL(
-          new RegExp(`${entry.route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
+          acceptedUrl,
         );
         const workspace = page.getByRole("main", { name: "Workspace" });
         await expect(

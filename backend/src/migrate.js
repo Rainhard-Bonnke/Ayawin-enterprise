@@ -7,7 +7,10 @@ const MIGRATIONS_DIR = path.resolve(__dirname, "..", "migrations");
 const MIGRATION_LOCK_KEY = "erp_schema_migration_lock";
 const ALLOWED_DUPLICATE_PREFIXES = Object.freeze({
   "046": Object.freeze(["046_customer_credit_note_refunds.sql", "046_delivery_proof_track.sql"]),
-  "066": Object.freeze(["066_pos_delivery_permission.sql", "066_posted_journal_line_insert_guard.sql"]),
+  "066": Object.freeze([
+    "066_pos_delivery_permission.sql",
+    "066_posted_journal_line_insert_guard.sql",
+  ]),
   "099": Object.freeze(["099_document_attachments.sql", "099_employee_user_link_unique.sql"]),
 });
 const PREVIOUS_MIGRATION_CHECKSUMS = Object.freeze({
@@ -118,6 +121,35 @@ async function ensureAuditPartitions(client) {
   }
 }
 
+async function grantApplicationRoles(client) {
+  const roles = await client.query("SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[])", [
+    ["ayawin_app", "ayawin_worker"],
+  ]);
+  if (roles.rowCount !== 2) return;
+
+  const tables = await client.query(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_name LIKE 'erp_%'`,
+  );
+  for (const { table_name: tableName } of tables.rows) {
+    const quotedTable = `"${tableName.replace(/"/g, '""')}"`;
+    await client.query(
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${quotedTable} TO ayawin_app, ayawin_worker`,
+    );
+  }
+
+  const sequences = await client.query(
+    `SELECT sequence_name FROM information_schema.sequences
+     WHERE sequence_schema = 'public' AND sequence_name LIKE 'erp_%'`,
+  );
+  for (const { sequence_name: sequenceName } of sequences.rows) {
+    const quotedSequence = `"${sequenceName.replace(/"/g, '""')}"`;
+    await client.query(
+      `GRANT USAGE, SELECT ON SEQUENCE ${quotedSequence} TO ayawin_app, ayawin_worker`,
+    );
+  }
+}
+
 async function runMigrations(options = {}) {
   const { dryRun = false, client: suppliedClient = null } = options;
   const client = suppliedClient || (await pool.connect());
@@ -133,7 +165,9 @@ async function runMigrations(options = {}) {
       await ensureMigrationsTable(client);
     }
     let done = new Map();
-    const ledgerExists = await client.query("SELECT to_regclass('public.erp_schema_migrations') AS name");
+    const ledgerExists = await client.query(
+      "SELECT to_regclass('public.erp_schema_migrations') AS name",
+    );
     if (ledgerExists.rows[0]?.name) {
       done = await getAppliedMigrations(client);
     }
@@ -157,7 +191,9 @@ async function runMigrations(options = {}) {
 
       if (recordedChecksum && recordedChecksum !== expectedChecksum) {
         if (!isApprovedPreviousChecksum(file, recordedChecksum)) {
-          throw new Error(`Migration checksum mismatch for ${file}: recorded ${recordedChecksum}, expected ${expectedChecksum}`);
+          throw new Error(
+            `Migration checksum mismatch for ${file}: recorded ${recordedChecksum}, expected ${expectedChecksum}`,
+          );
         }
         if (!dryRun) {
           await client.query(
@@ -180,6 +216,7 @@ async function runMigrations(options = {}) {
       await client.query("BEGIN");
       try {
         await client.query(sql);
+        await grantApplicationRoles(client);
         await client.query(
           "INSERT INTO erp_schema_migrations (name, checksum, status, applied_at) VALUES ($1, $2, 'applied', NOW()) ON CONFLICT (name) DO UPDATE SET checksum = EXCLUDED.checksum, status = 'applied', applied_at = NOW()",
           [file, expectedChecksum],
@@ -211,9 +248,13 @@ async function runMigrations(options = {}) {
 
 async function getMigrationStatus() {
   const files = await listMigrationFiles();
-  const ledgerExists = await pool.query("SELECT to_regclass('public.erp_schema_migrations') AS name");
+  const ledgerExists = await pool.query(
+    "SELECT to_regclass('public.erp_schema_migrations') AS name",
+  );
   const result = ledgerExists.rows[0]?.name
-    ? await pool.query("SELECT name, checksum, status, applied_at FROM erp_schema_migrations ORDER BY name")
+    ? await pool.query(
+        "SELECT name, checksum, status, applied_at FROM erp_schema_migrations ORDER BY name",
+      )
     : { rows: [] };
   const applied = new Map(result.rows.map((row) => [row.name, row]));
   const pending = [];
@@ -230,19 +271,37 @@ async function getMigrationStatus() {
       pending.push({ file, checksum: currentChecksum, status: "checksum_missing" });
       continue;
     }
-    if (row.checksum && row.checksum !== currentChecksum && !isApprovedPreviousChecksum(file, row.checksum)) {
-      pending.push({ file, checksum: currentChecksum, status: "checksum_mismatch", recorded: row.checksum });
+    if (
+      row.checksum &&
+      row.checksum !== currentChecksum &&
+      !isApprovedPreviousChecksum(file, row.checksum)
+    ) {
+      pending.push({
+        file,
+        checksum: currentChecksum,
+        status: "checksum_mismatch",
+        recorded: row.checksum,
+      });
     }
   }
 
   return {
     pending,
     applied: result.rows,
-    ready: files.every((file) => {
-      const row = applied.get(file);
-      return Boolean(row) && row.status !== "failed";
-    }) && pending.length === 0,
+    ready:
+      files.every((file) => {
+        const row = applied.get(file);
+        return Boolean(row) && row.status !== "failed";
+      }) && pending.length === 0,
   };
+}
+
+async function assertMigrationsReady() {
+  const status = await getMigrationStatus();
+  if (!status.ready) {
+    throw new Error(`Database migrations are not ready: ${status.pending.length} pending or invalid`);
+  }
+  return status;
 }
 
 async function validateMigrationFiles(files) {
@@ -259,9 +318,20 @@ async function validateMigrationFiles(files) {
     if (names.length < 2) continue;
     const allowed = ALLOWED_DUPLICATE_PREFIXES[prefix];
     if (!allowed || names.slice().sort().join("\n") !== allowed.slice().sort().join("\n")) {
-      throw new Error(`Unexpected duplicate migration numeric prefix ${prefix}: ${names.join(", ")}`);
+      throw new Error(
+        `Unexpected duplicate migration numeric prefix ${prefix}: ${names.join(", ")}`,
+      );
     }
   }
 }
 
-module.exports = { runMigrations, getMigrationStatus, ensureAuditPartitions, checksumForSql, isApprovedPreviousChecksum, validateMigrationFiles, backfillMissingChecksums };
+module.exports = {
+  runMigrations,
+  getMigrationStatus,
+  assertMigrationsReady,
+  ensureAuditPartitions,
+  checksumForSql,
+  isApprovedPreviousChecksum,
+  validateMigrationFiles,
+  backfillMissingChecksums,
+};

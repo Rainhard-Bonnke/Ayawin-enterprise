@@ -10,6 +10,14 @@ import {
 } from "@/components/ui/table";
 import { TabsContent } from "@/components/ui/tabs";
 import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
+import { v1Api } from "@/lib/api-v1";
+import { useAction, useList } from "@/lib/queryHooks";
+import { toast } from "sonner";
 
 type RecruitmentRow = Record<string, unknown>;
 type RecruitmentOverview = {
@@ -19,12 +27,51 @@ type RecruitmentOverview = {
 };
 
 export function RecruitmentTab({ data }: { data: RecruitmentOverview }) {
+  const {token}=useAuth();
+  const [candidateId,setCandidateId]=useState("");
+  const [scheduledAt,setScheduledAt]=useState("");
+  const [offerNo,setOfferNo]=useState("");
+  const [salary,setSalary]=useState("0");
+  const interviews=useList(["hr","recruitment-interviews"],({signal})=>v1Api.hr.recruitmentInterviews(token!,signal),{enabled:Boolean(token)});
+  const offers=useList(["hr","recruitment-offers"],({signal})=>v1Api.hr.recruitmentOffers(token!,signal),{enabled:Boolean(token)});
+  const schedule=useAction({mutationFn:()=>v1Api.hr.createRecruitmentInterview(token!,{candidate_id:candidateId,scheduled_at:scheduledAt})});
+  const createOffer=useAction({mutationFn:()=>v1Api.hr.createRecruitmentOffer(token!,{candidate_id:candidateId,offer_no:offerNo,proposed_salary:Number(salary)})});
   const openRoleCount = data.vacancies.filter(
     (row) => String(row.status || "open").toLowerCase() !== "closed",
   ).length;
 
   return (
     <TabsContent value="recruitment" className="mt-4">
+      <Card className="mb-4">
+        <CardContent className="flex flex-wrap items-end gap-3 p-4">
+          <div><Label htmlFor="candidate-id">Candidate ID</Label><Input id="candidate-id" value={candidateId} onChange={(event)=>setCandidateId(event.target.value)} /></div>
+          <div><Label htmlFor="interview-scheduled">Interview schedule</Label><Input id="interview-scheduled" type="datetime-local" value={scheduledAt} onChange={(event)=>setScheduledAt(event.target.value)} /></div>
+          <Button type="button" disabled={!token || schedule.isPending} onClick={() => {
+            void (async () => {
+              try {
+                await schedule.mutateAsync();
+                await interviews.refetch();
+                toast.success("Interview scheduled");
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Unable to schedule interview");
+              }
+            })();
+          }}>Schedule interview</Button>
+          <div><Label htmlFor="offer-no">Offer number</Label><Input id="offer-no" value={offerNo} onChange={(event)=>setOfferNo(event.target.value)} /></div>
+          <div><Label htmlFor="offer-salary">Proposed salary</Label><Input id="offer-salary" type="number" value={salary} onChange={(event)=>setSalary(event.target.value)} /></div>
+          <Button type="button" variant="outline" disabled={!token || createOffer.isPending} onClick={() => {
+            void (async () => {
+              try {
+                await createOffer.mutateAsync();
+                await offers.refetch();
+                toast.success("Offer created");
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Unable to create offer");
+              }
+            })();
+          }}>Create offer</Button>
+        </CardContent>
+      </Card>
       <Card>
         <CardContent className="space-y-4 p-4">
           <div className="grid gap-3 sm:grid-cols-4">

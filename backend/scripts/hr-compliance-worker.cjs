@@ -1,6 +1,7 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const { applyDueFutureEffectiveEvents } = require("../src/services/hrComplianceService");
 const pool = require("../src/db");
 
@@ -9,12 +10,15 @@ const batchSize = Math.max(1, Math.min(200, Number(process.env.HR_COMPLIANCE_BAT
 let stopping = false;
 
 async function run() {
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "hr-compliance", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
   while (!stopping) {
     try {
-      const summary = await applyDueFutureEffectiveEvents({ limit: batchSize });
-      if (summary.processed) console.log(JSON.stringify(summary));
+      await pool.runWithSystemContext("hr-compliance-worker", async () => {
+        const summary = await applyDueFutureEffectiveEvents({ limit: batchSize });
+        if (summary.processed) console.log(JSON.stringify(summary));
+      });
     } catch (error) {
       console.error(`HR compliance batch failed: ${error.message}`);
     }

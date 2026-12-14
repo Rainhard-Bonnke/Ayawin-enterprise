@@ -1,6 +1,7 @@
 require("dotenv").config();
+process.env.DATABASE_ROLE = "worker";
 
-const { runMigrations } = require("../src/migrate");
+const { assertMigrationsReady } = require("../src/migrate");
 const reports = require("../src/services/scheduledReportService");
 const pool = require("../src/db");
 
@@ -9,12 +10,15 @@ const batchSize = Math.max(1, Math.min(50, Number(process.env.REPORT_SCHEDULE_BA
 let stopping = false;
 
 async function run() {
-  await runMigrations();
+  await pool.assertRestrictedDatabaseRole();
+  await assertMigrationsReady();
   console.log(JSON.stringify({ event: "worker_health", worker: "report-scheduler", status: "ready", pid: process.pid, poll_interval_ms: pollIntervalMs }));
   while (!stopping) {
     try {
-      const summary = await reports.runScheduledReportsBatch({ limit: batchSize });
-      if (summary.processed) console.log(JSON.stringify(summary));
+      await pool.runWithSystemContext("report-scheduler-worker", async () => {
+        const summary = await reports.runScheduledReportsBatch({ limit: batchSize });
+        if (summary.processed) console.log(JSON.stringify(summary));
+      });
     } catch (error) {
       console.error(`Scheduled report batch failed: ${error.message}`);
     }

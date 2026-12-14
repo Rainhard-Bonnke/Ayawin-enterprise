@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ModuleLandingPage } from "@/components/PlannedModulePage";
+import { SalesPricingPage } from "@/features/sales/pricing/SalesPricingPage";
 
 export const Route = createFileRoute("/_app/sales/pricing")({
-  component: () => <ModuleLandingPage route="/sales/pricing" />,
+  component: SalesPricingPage,
   head: () => ({ meta: [{ title: "Pricing & Discounts - Ayawin Stock Solution" }] }),
 });
